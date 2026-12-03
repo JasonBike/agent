@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex 助手</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/vendor/katex.min.css"><link rel="stylesheet" href="/vendor/texmath.css"><link rel="stylesheet" href="/vendor/github-dark.min.css">
+</head>
+<body>
+<section class="auth-screen" id="auth-screen" hidden>
+  <div class="auth-art">
+    <div class="auth-brand"><span class="auth-brand-mark">✳</span><span>Codex 助手</span></div>
+    <div class="auth-message"><span class="auth-kicker">A CALMER WAY TO GET THINGS DONE</span><h1>让想法，<br>一步步成为现实。</h1><p>在一个安静清晰的空间里，和本机 Codex 一起完成工作。每一步都看得见，需要授权时由你决定。</p></div>
+    <div class="auth-bottom"><span class="auth-orbit">✳</span><span>私人的工作空间<br><small>会话记录保存在这台设备上</small></span></div>
+  </div>
+  <div class="auth-main"><div class="auth-card">
+    <div class="auth-tabs"><button type="button" class="auth-tab active" data-auth-mode="login">登录</button><button type="button" class="auth-tab" data-auth-mode="register">创建账户</button></div>
+    <div class="auth-title"><span id="auth-eyebrow">WELCOME BACK</span><h2 id="auth-heading">欢迎回来</h2><p id="auth-subtitle">登录后继续你的对话与工作。</p></div>
+    <form id="auth-form" class="auth-form">
+      <label><span>用户名</span><input id="auth-username" name="username" autocomplete="username" minlength="2" maxlength="32" placeholder="汉字、字母或数字" required></label>
+      <label><span>密码</span><input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="200" placeholder="至少 8 位" required></label>
+      <label id="auth-code-row" hidden><span>注册授权码</span><input id="auth-code" name="registrationCode" type="password" autocomplete="off" maxlength="200" placeholder="向管理员获取授权码"></label>
+      <p class="auth-error" id="auth-error" role="alert" hidden></p>
+      <button class="auth-submit" id="auth-submit" type="submit">登录</button>
+    </form>
+    <p class="auth-privacy"><span>✳</span> Codex 使用当前设备上已登录的账号运行。</p>
+  </div><div class="auth-version">本地 Codex 工作台 <span>·</span> 安全登录</div></div>
+</section>
+<div class="app auth-locked" id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><div class="brand-mark">✳</div><span>Codex 助手<span class="brand-sub"> / 本机</span></span><button class="icon-button sidebar-close" aria-label="关闭侧栏" id="close-sidebar">×</button></div>
+    <button class="new-chat" id="new-chat"><span>＋</span> 开启新对话 <kbd>⌘ K</kbd></button>
+    <div class="sidebar-section">你的空间</div>
+    <button class="nav-item active" id="nav-home"><span class="nav-icon">◫</span> 对话 <span class="nav-count">01</span></button>
+    <div class="sidebar-section recent-label">最近的对话</div>
+    <div id="history"><button class="history-item selected">一起开始吧</button></div>
+    <div class="sidebar-bottom"><div class="profile-avatar" id="profile-avatar">C</div><div class="profile-text"><strong id="profile-name">我的空间</strong><small id="profile-email">已登录</small></div><div class="account-menu-wrap"><button class="account-menu-button" id="account-menu-button" type="button" aria-label="账户菜单" aria-expanded="false">···</button><div class="account-menu" id="account-menu" hidden><button id="logout" type="button">退出登录</button></div></div></div>
+  </aside>
+  <main class="main">
+    <header class="topbar"><div class="top-left"><button class="icon-button menu" id="open-sidebar" aria-label="打开侧栏">☰</button><span class="crumb">我的空间</span><span class="slash">/</span><span id="chat-title">新对话</span></div><div class="top-right"><span class="live-badge"><span></span> 工作台已就绪</span><button class="icon-button" id="reset" aria-label="新对话" title="新对话">↻</button></div></header>
+    <div class="chat-scroll" id="chat-scroll"><div class="conversation" id="conversation">
+      <section class="welcome" id="welcome"><div class="welcome-mark"><span>✳</span></div><p class="eyebrow">YOUR LOCAL CODEX WORKSPACE</p><h1>你好，今天想做点什么？</h1><p class="welcome-copy">你的本机 Codex 已连接。提出任务，查看过程，并在需要时审阅操作。</p>
+      <div class="suggestions"><button data-prompt="请先阅读当前项目，概括主要模块和启动方式，不要修改文件。"><span class="suggest-icon lavender">⌕</span><span><strong>了解这个项目</strong><small>梳理目录和启动方式</small></span></button><button data-prompt="检查当前项目的改动，先列出风险和建议，不要修改文件。"><span class="suggest-icon mint">◷</span><span><strong>检查当前改动</strong><small>先审阅，再决定怎么改</small></span></button><button data-prompt="请查看当前项目，提出一项小的体验改进，先给出计划并等待我的批准。"><span class="suggest-icon peach">✧</span><span><strong>规划一项改进</strong><small>计划先由我确认</small></span></button></div></section>
+      <div id="messages" aria-live="polite"></div>
+    </div></div>
+    <div class="composer-area"><div class="composer-wrap"><form class="composer" id="form"><textarea id="input" rows="1" placeholder="告诉 Codex 要做什么…" maxlength="12000" aria-label="输入消息"></textarea><div class="attachment-row" id="attachment-row" hidden></div><div class="composer-bottom"><div class="composer-left"><button class="attach-button" id="attach-button" type="button" aria-label="添加文件或截图" title="添加文件或截图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.1 12.2 20a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></button><input id="file-input" type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.odt,.ods,.odp,.txt,.md,.markdown,.json,.csv,.tsv,.yaml,.yml,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.java,.sql,.log,.toml,.sh,.rs,.swift"><div class="model-controls"><label class="model-picker"><span>模型</span><select id="model-select" aria-label="选择模型" disabled><option>加载中…</option></select></label><label class="model-picker effort-picker"><span>思考程度</span><select id="effort-select" aria-label="选择思考程度" disabled></select></label><span class="mode-label"><span class="live-dot"></span>审批由你确认</span></div></div><div class="composer-actions"><span id="hint">Enter 发送 · Shift + Enter 换行</span><button class="send" type="submit" id="send" aria-label="发送消息">↑</button><button class="stop hidden" type="button" id="stop" aria-label="停止生成">■</button></div></div></form><div class="footnote"><span>✳</span> Codex 按当前项目权限工作，需要授权的命令会停下来等你确认。</div></div></div>
+  </main>
+</div>
+<template id="assistant-template"><article class="message assistant"><div class="avatar ai-avatar">✳</div><div class="message-body"><div class="message-heading"><strong>Codex 助手</strong><span>本机会话</span></div><div class="activity-slot"></div><div class="answer"></div><div class="message-meta"></div></div></article></template>
+<script src="/vendor/katex.min.js"></script>
+<script src="/vendor/texmath.js"></script>
+<script src="/vendor/markdown-it.umd.min.js"></script>
+<script type="module" src="/app.js"></script>
+</body></html>

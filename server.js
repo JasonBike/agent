@@ -1,0 +1,611 @@
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { randomUUID, randomBytes, createHash, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import readline from 'node:readline';
+import hljs from 'highlight.js';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const port = Number(process.env.PORT || 4173);
+const dataDirectory = path.join(root, '.data');
+const historyPath = path.join(dataDirectory, 'conversations.json');
+const accountsPath = path.join(dataDirectory, 'accounts.json');
+const registrationCodePath = path.join(dataDirectory, 'registration-code');
+const scrypt = promisify(scryptCallback);
+const staticFiles = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/style.css': ['style.css', 'text/css; charset=utf-8'],
+};
+const vendorFiles = {
+  '/vendor/katex.min.js': ['katex/dist/katex.min.js', 'text/javascript; charset=utf-8'],
+  '/vendor/katex.min.css': ['katex/dist/katex.min.css', 'text/css; charset=utf-8'],
+  '/vendor/texmath.js': ['markdown-it-texmath/texmath.js', 'text/javascript; charset=utf-8'],
+  '/vendor/texmath.css': ['markdown-it-texmath/css/texmath.css', 'text/css; charset=utf-8'],
+  '/vendor/markdown-it.umd.min.js': ['markdown-it/dist/browser/markdown-it.umd.min.js', 'text/javascript; charset=utf-8'],
+  '/vendor/github-dark.min.css': ['highlight.js/styles/github-dark.min.css', 'text/css; charset=utf-8'],
+};
+
+const sessions = new Map();
+const streams = new Map();
+const pendingApprovals = new Map();
+const pendingRpc = new Map();
+let modelCatalogPromise;
+let appServer;
+let rpcSequence = 0;
+let history = [];
+let historyWrite = Promise.resolve();
+let authState = { users: [], sessions: [] };
+let authWrite = Promise.resolve();
+let requiredRegistrationCode = process.env.CODEX_REGISTRATION_CODE || '';
+
+function writeRpc(message) {
+  if (!appServer?.stdin?.writable) throw new Error('Codex app-server is not available');
+  appServer.stdin.write(`${JSON.stringify(message)}\n`);
+}
+
+function rpc(method, params = {}) {
+  const id = ++rpcSequence;
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      pendingRpc.delete(id);
+      reject(new Error(`Codex request timed out: ${method}`));
+    }, 30000);
+    pendingRpc.set(id, { resolve, reject, timeout });
+    try {
+      writeRpc({ method, id, params });
+    } catch (error) {
+      clearTimeout(timeout);
+      pendingRpc.delete(id);
+      reject(error);
+    }
+  });
+}
+
+function notify(method, params = {}) {
+  writeRpc({ method, params });
+}
+
+function sendToThread(threadId, payload) {
+  const clients = streams.get(threadId);
+  if (!clients) return;
+  for (const response of clients) {
+    if (!response.writableEnded) response.write(`data: ${JSON.stringify(payload)}\n\n`);
+  }
+}
+
+function approvalRequest(message) {
+  const { id, method, params } = message;
+  const threadId = params?.threadId;
+  if (id === undefined || typeof threadId !== 'string') {
+    writeRpc({ id, error: { code: -32600, message: 'Invalid approval request' } });
+    return;
+  }
+  if (!['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval'].includes(method)) {
+    writeRpc({ id, error: { code: -32601, message: `Unsupported approval request: ${method}` } });
+    return;
+  }
+  pendingApprovals.set(String(id), { id, method, params });
+  sendToThread(threadId, { type: 'approval', requestId: id, method, params });
+}
+
+function handleAppServerMessage(message) {
+  if (Object.hasOwn(message, 'id') && pendingRpc.has(message.id)) {
+    const pending = pendingRpc.get(message.id);
+    pendingRpc.delete(message.id);
+    clearTimeout(pending.timeout);
+    if (message.error) pending.reject(new Error(message.error.message || 'Codex request failed'));
+    else pending.resolve(message.result);
+    return;
+  }
+  if (message.id !== undefined && typeof message.method === 'string') {
+    if (message.method.endsWith('/requestApproval')) approvalRequest(message);
+    else writeRpc({ id: message.id, error: { code: -32601, message: 'Unsupported client request' } });
+    return;
+  }
+  if (typeof message.method !== 'string') return;
+  const threadId = message.params?.threadId || message.params?.thread?.id;
+  if (!threadId) return;
+  if (message.method === 'turn/completed') {
+    const turn = message.params?.turn || {};
+    const eventType = turn.status === 'completed' ? 'turn.completed' : turn.status === 'interrupted' ? 'turn.interrupted' : 'turn.failed';
+    sendToThread(threadId, { type: 'event', event: { type: eventType, status: turn.status, ...(turn.status === 'completed' ? {} : { error: turn.error }), usage: turn.usage } });
+    void publishThreadName(threadId).finally(() => {
+      sendToThread(threadId, { type: 'done' });
+      for (const response of streams.get(threadId) || []) response.end();
+    });
+    return;
+  }
+  if (message.method === 'turn/failed') {
+    sendToThread(threadId, { type: 'event', event: { type: 'turn.failed', error: message.params?.error } });
+    sendToThread(threadId, { type: 'done' });
+    for (const response of streams.get(threadId) || []) response.end();
+    return;
+  }
+  if (message.method === 'turn/started') {
+    sendToThread(threadId, { type: 'event', event: { type: 'turn.started' } });
+    return;
+  }
+  if (message.method === 'thread/name/updated' && typeof message.params?.threadName === 'string') {
+    sendToThread(threadId, { type: 'thread-name', threadId, name: message.params.threadName });
+    return;
+  }
+  if (message.method === 'item/agentMessage/delta' && typeof message.params?.delta === 'string') {
+    sendToThread(threadId, { type: 'delta', itemId: message.params.itemId, delta: message.params.delta });
+    return;
+  }
+  if (message.method === 'item/reasoning/summaryTextDelta' && typeof message.params?.delta === 'string') {
+    sendToThread(threadId, { type: 'reasoning-delta', itemId: message.params.itemId, delta: message.params.delta });
+    return;
+  }
+  const itemEvents = {
+    'item/started': 'item.started',
+    'item/updated': 'item.updated',
+    'item/completed': 'item.completed',
+  };
+  if (itemEvents[message.method] && message.params?.item) {
+    sendToThread(threadId, { type: 'event', event: { type: itemEvents[message.method], item: message.params.item } });
+  }
+}
+
+async function startAppServer() {
+  appServer = spawn('codex', ['app-server', '--listen', 'stdio://'], {
+    cwd: root,
+    env: process.env,
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  appServer.stdin.on('error', () => {});
+  const lines = readline.createInterface({ input: appServer.stdout });
+  lines.on('line', (line) => {
+    try { handleAppServerMessage(JSON.parse(line)); }
+    catch (error) { console.error('Invalid Codex app-server message:', error.message); }
+  });
+  appServer.on('error', (error) => console.error('Codex app-server failed:', error.message));
+  appServer.on('exit', (code) => {
+    const error = new Error(`Codex app-server exited (${code ?? 'unknown'})`);
+    for (const pending of pendingRpc.values()) { clearTimeout(pending.timeout); pending.reject(error); }
+    pendingRpc.clear();
+    for (const clients of streams.values()) for (const response of clients) {
+      if (!response.writableEnded) { response.write(`data: ${JSON.stringify({ type: 'error', message: error.message })}\n\n`); response.end(); }
+    }
+    streams.clear();
+  });
+  await rpc('initialize', { clientInfo: { name: 'agentweb', title: 'Codex 助手', version: '1.0.0' } });
+  notify('initialized', {});
+}
+
+async function publishThreadName(threadId) {
+  try {
+    const result = await rpc('thread/read', { threadId, includeTurns: false });
+    const name = result?.thread?.name;
+    if (typeof name === 'string' && name.trim()) sendToThread(threadId, { type: 'thread-name', threadId, name: name.trim() });
+  } catch (error) {
+    console.error('Could not read Codex thread name:', error.message);
+  }
+}
+
+async function readJson(request, maxBytes = 30000) {
+  let body = '';
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > maxBytes) throw new Error('请求过长');
+  }
+  return JSON.parse(body);
+}
+
+async function handleHighlight(request, response) {
+  const payload = await readJson(request, 150000);
+  if (typeof payload.code !== 'string' || payload.code.length > 100000) throw new Error('代码块太长，无法高亮');
+  const languageAliases = { js: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', py: 'python', sh: 'bash', shell: 'bash', yml: 'yaml' };
+  const requestedLanguage = typeof payload.language === 'string' ? payload.language.toLowerCase() : '';
+  const language = languageAliases[requestedLanguage] || requestedLanguage;
+  const highlighted = hljs.getLanguage(language)
+    ? hljs.highlight(payload.code, { language }).value
+    : hljs.highlightAuto(payload.code).value;
+  response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  response.end(JSON.stringify({ html: highlighted }));
+}
+
+async function loadAuthState() {
+  try {
+    const parsed = JSON.parse(await readFile(accountsPath, 'utf8'));
+    if (Array.isArray(parsed.users) && Array.isArray(parsed.sessions)) authState = parsed;
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Could not load local accounts:', error.message);
+  }
+  authState.sessions = authState.sessions.filter((session) => session.expiresAt > Date.now());
+  if (!requiredRegistrationCode) {
+    try { requiredRegistrationCode = (await readFile(registrationCodePath, 'utf8')).trim(); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      requiredRegistrationCode = randomBytes(9).toString('base64url');
+      await mkdir(dataDirectory, { recursive: true });
+      await writeFile(registrationCodePath, requiredRegistrationCode, { encoding: 'utf8', mode: 0o600 });
+    }
+    console.log(`Local account registration code: ${requiredRegistrationCode}`);
+  }
+}
+
+function persistAuthState() {
+  const snapshot = JSON.stringify(authState);
+  authWrite = authWrite.catch(() => {}).then(async () => {
+    await mkdir(dataDirectory, { recursive: true });
+    const tempPath = `${accountsPath}.${process.pid}.tmp`;
+    await writeFile(tempPath, snapshot, { encoding: 'utf8', mode: 0o600 });
+    await rename(tempPath, accountsPath);
+  });
+  return authWrite;
+}
+
+function cookieValue(request, name) {
+  const pair = (request.headers.cookie || '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
+  return pair ? decodeURIComponent(pair.slice(name.length + 1)) : null;
+}
+
+function publicUser(user) {
+  return { id: user.id, name: user.name || user.username || user.email, username: user.username || user.email, createdAt: user.createdAt };
+}
+
+function authenticatedUser(request) {
+  const token = cookieValue(request, 'codex_web_session');
+  if (!token) return null;
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const session = authState.sessions.find((entry) => entry.tokenHash === tokenHash && entry.expiresAt > Date.now());
+  return session ? authState.users.find((user) => user.id === session.userId) || null : null;
+}
+
+async function createLoginSession(user, response, request) {
+  const token = randomBytes(32).toString('base64url');
+  authState.sessions = authState.sessions.filter((entry) => entry.expiresAt > Date.now());
+  authState.sessions.push({ tokenHash: createHash('sha256').update(token).digest('hex'), userId: user.id, expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000 });
+  await persistAuthState();
+  const secure = request.socket.encrypted ? '; Secure' : '';
+  response.setHeader('Set-Cookie', `codex_web_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}`);
+  response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify({ user: publicUser(user) }));
+}
+
+async function handleAuth(request, response, pathname) {
+  if (request.method === 'GET' && pathname === '/api/auth/me') {
+    const user = authenticatedUser(request);
+    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    response.end(JSON.stringify({ user: user ? publicUser(user) : null }));
+    return true;
+  }
+  if (request.method === 'POST' && pathname === '/api/auth/register') {
+    const { username, password, registrationCode } = await readJson(request, 10000);
+    const configuredCode = requiredRegistrationCode;
+    if (!configuredCode) throw new Error('注册尚未开放。请管理员配置注册授权码。');
+    if (typeof registrationCode !== 'string') throw new Error('请输入注册授权码');
+    const providedCode = Buffer.from(registrationCode);
+    const expectedCode = Buffer.from(configuredCode);
+    if (providedCode.length !== expectedCode.length || !timingSafeEqual(providedCode, expectedCode)) throw new Error('注册授权码不正确');
+    const cleanUsername = typeof username === 'string' ? username.trim().normalize('NFKC') : '';
+    if (!/^[\p{L}\p{N}_-]{2,32}$/u.test(cleanUsername)) throw new Error('用户名需为 2 到 32 位，可使用汉字、字母、数字、下划线或短横线');
+    if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new Error('密码至少需要 8 位');
+    if (authState.users.some((user) => (user.username || user.email || '').normalize('NFKC').toLowerCase() === cleanUsername.toLowerCase())) throw new Error('这个用户名已注册，请直接登录');
+    const salt = randomBytes(16).toString('hex');
+    const passwordHash = (await scrypt(password, salt, 64)).toString('hex');
+    const user = { id: randomUUID(), name: cleanUsername, username: cleanUsername, salt, passwordHash, createdAt: Date.now() };
+    const firstAccount = authState.users.length === 0;
+    authState.users.push(user);
+    if (firstAccount) {
+      history = history.map((conversation) => conversation.ownerId ? conversation : { ...conversation, ownerId: user.id });
+      await persistHistory();
+    }
+    await createLoginSession(user, response, request);
+    return true;
+  }
+  if (request.method === 'POST' && pathname === '/api/auth/login') {
+    const { username, password } = await readJson(request, 10000);
+    const cleanUsername = typeof username === 'string' ? username.trim().normalize('NFKC').toLowerCase() : '';
+    const user = authState.users.find((entry) => (entry.username || entry.email || '').normalize('NFKC').toLowerCase() === cleanUsername);
+    if (!user || typeof password !== 'string') throw new Error('用户名或密码不正确');
+    const candidate = await scrypt(password, user.salt, 64);
+    const saved = Buffer.from(user.passwordHash, 'hex');
+    if (candidate.length !== saved.length || !timingSafeEqual(candidate, saved)) throw new Error('用户名或密码不正确');
+    await createLoginSession(user, response, request);
+    return true;
+  }
+  if (request.method === 'POST' && pathname === '/api/auth/logout') {
+    const token = cookieValue(request, 'codex_web_session');
+    if (token) {
+      const tokenHash = createHash('sha256').update(token).digest('hex');
+      authState.sessions = authState.sessions.filter((entry) => entry.tokenHash !== tokenHash);
+      await persistAuthState();
+    }
+    response.setHeader('Set-Cookie', 'codex_web_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    response.end(JSON.stringify({ ok: true }));
+    return true;
+  }
+  return false;
+}
+
+function cleanConversation(value) {
+  if (!value || typeof value.id !== 'string' || typeof value.title !== 'string' || !Array.isArray(value.messages)) return null;
+  return {
+    id: value.id.slice(0, 100),
+    ownerId: typeof value.ownerId === 'string' ? value.ownerId.slice(0, 100) : null,
+    threadId: typeof value.threadId === 'string' ? value.threadId.slice(0, 100) : null,
+    title: value.title.slice(0, 120),
+    createdAt: Number(value.createdAt) || Date.now(),
+    updatedAt: Number(value.updatedAt) || Date.now(),
+    messages: value.messages.slice(-40).map((message) => ({
+      role: message?.role === 'user' ? 'user' : 'assistant',
+      text: typeof message?.text === 'string' ? message.text.slice(0, 20000) : '',
+      attachments: Array.isArray(message?.attachments) ? message.attachments.slice(0, 5).map((attachment) => ({
+        id: String(attachment?.id || '').slice(0, 36),
+        name: String(attachment?.name || '').slice(0, 180),
+        extension: String(attachment?.extension || '').slice(0, 12),
+        mime: String(attachment?.mime || '').slice(0, 100),
+        size: Number(attachment?.size) || 0,
+      })) : [],
+      activity: typeof message?.activity === 'string' ? message.activity.slice(0, 300) : '',
+      meta: typeof message?.meta === 'string' ? message.meta.slice(0, 300) : '',
+      status: typeof message?.status === 'string' ? message.status.slice(0, 40) : '',
+      steps: Array.isArray(message?.steps) ? message.steps.slice(0, 50).map((step) => ({
+        id: String(step?.id || '').slice(0, 160),
+        title: String(step?.title || '').slice(0, 400),
+        detail: String(step?.detail || '').slice(0, 4000),
+        status: String(step?.status || 'done').slice(0, 40),
+        startedAtMs: Number(step?.startedAtMs) || null,
+        completedAtMs: Number(step?.completedAtMs) || null,
+        durationMs: Number(step?.durationMs) || null,
+      })) : [],
+    })),
+  };
+}
+
+async function loadHistory() {
+  try {
+    const parsed = JSON.parse(await readFile(historyPath, 'utf8'));
+    if (Array.isArray(parsed)) history = parsed.map(cleanConversation).filter(Boolean).slice(0, 30);
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Could not load local conversation history:', error.message);
+  }
+}
+
+function persistHistory() {
+  const snapshot = history;
+  historyWrite = historyWrite.catch(() => {}).then(async () => {
+    await mkdir(dataDirectory, { recursive: true });
+    const tempPath = `${historyPath}.${process.pid}.tmp`;
+    await writeFile(tempPath, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o600 });
+    await rename(tempPath, historyPath);
+  });
+  return historyWrite;
+}
+
+async function saveHistory(request, response, user) {
+  const body = await readJson(request, 16_000_000);
+  if (!Array.isArray(body.conversations)) throw new Error('历史记录格式无效');
+  const incoming = body.conversations.map(cleanConversation).filter(Boolean);
+  for (const conversation of incoming) {
+    if (conversation.ownerId && conversation.ownerId !== user.id) throw new Error('不能修改其他账户的对话');
+    const threadOwner = history.find((item) => item.threadId && item.threadId === conversation.threadId && item.ownerId !== user.id);
+    if (threadOwner) throw new Error('Codex 线程属于其他账户');
+    conversation.ownerId = user.id;
+  }
+  history = [...incoming, ...history.filter((item) => item.ownerId !== user.id)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 1000);
+  await persistHistory();
+  response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify({ ok: true }));
+}
+
+async function getModels() {
+  if (!modelCatalogPromise) {
+    modelCatalogPromise = (async () => {
+      const models = [];
+      let cursor;
+      do {
+        const page = await rpc('model/list', { includeHidden: false, limit: 100, cursor });
+        models.push(...(page.data || []));
+        cursor = page.nextCursor || null;
+      } while (cursor);
+      return models.map((model) => ({
+        id: model.id,
+        model: model.model,
+        displayName: model.displayName,
+        isDefault: model.isDefault,
+        defaultReasoningEffort: model.defaultReasoningEffort,
+        supportedReasoningEfforts: model.supportedReasoningEfforts || [],
+      }));
+    })().catch((error) => { modelCatalogPromise = null; throw error; });
+  }
+  return modelCatalogPromise;
+}
+
+async function handleChat(request, response, user) {
+  const { prompt, sessionId, model: requestedModel, effort: requestedEffort, attachments = [] } = await readJson(request, 16_000_000);
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) throw new Error('请输入不超过 12000 字的内容');
+  if (sessionId && (typeof sessionId !== 'string' || sessionId.length > 100)) throw new Error('无效的会话 ID');
+  if (!Array.isArray(attachments) || attachments.length > 5) throw new Error('每次最多添加 5 个附件');
+  const models = await getModels();
+  const selectedModel = requestedModel ? models.find((candidate) => candidate.id === requestedModel) : models.find((candidate) => candidate.isDefault) || models[0];
+  if (requestedModel && !selectedModel) throw new Error('所选模型已不可用，请重新选择');
+  if (!selectedModel) throw new Error('当前 Codex 账号没有可用模型');
+  const selectedEffort = requestedEffort
+    ? selectedModel.supportedReasoningEfforts.find((option) => option.reasoningEffort === requestedEffort)?.reasoningEffort
+    : selectedModel.defaultReasoningEffort;
+  if (requestedEffort && !selectedEffort) throw new Error('所选思考程度不受当前模型支持，请重新选择');
+
+  let session;
+  if (sessionId) {
+    session = sessions.get(sessionId);
+    if (session && session.ownerId !== user.id) throw new Error('Codex 会话属于其他账户');
+    if (!session) {
+      const ownedConversation = history.find((item) => item.ownerId === user.id && item.threadId === sessionId);
+      if (!ownedConversation) throw new Error('找不到这条账户下的 Codex 会话');
+      session = { threadId: sessionId, ownerId: user.id, busy: false };
+    }
+  } else session = { threadId: null, ownerId: user.id, busy: false };
+  if (session.busy) throw new Error('当前会话正在处理中，请等待完成');
+  session.busy = true;
+
+  response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+  response.flushHeaders();
+  const send = (payload) => { if (!response.writableEnded) response.write(`data: ${JSON.stringify(payload)}\n\n`); };
+
+  try {
+    if (!session.threadId) {
+      const started = await rpc('thread/start', { cwd: root, model: selectedModel.model || selectedModel.id, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' });
+      session.threadId = started.thread.id;
+      sessions.set(session.threadId, session);
+    } else {
+      await rpc('thread/resume', { threadId: session.threadId, cwd: root, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only', excludeTurns: true });
+    }
+
+    const threadId = session.threadId;
+    if (!streams.has(threadId)) streams.set(threadId, new Set());
+    streams.get(threadId).add(response);
+    send({ type: 'session', sessionId: threadId });
+    const closed = new Promise((resolve) => response.on('close', resolve));
+    const input = [{ type: 'text', text: prompt }];
+    for (const attachment of attachments) {
+      if (!/^[0-9a-f-]{36}$/i.test(attachment?.id || '') || !/^\.[a-z0-9]{1,10}$/i.test(attachment?.extension || '')) throw new Error('附件信息无效');
+      const filename = `${attachment.id}${attachment.extension.toLowerCase()}`;
+      const filePath = path.join(dataDirectory, 'uploads', user.id, filename);
+      const contents = await readFile(filePath);
+      const image = /^image\/(png|jpeg|gif|webp)$/.test(attachment.mime || '');
+      if (image) {
+        input.push({ type: 'localImage', path: filePath });
+      } else if (/\.(txt|md|markdown|json|csv|tsv|yaml|yml|xml|html|css|js|jsx|ts|tsx|py|go|java|sql|log|toml|sh|rs|swift)$/i.test(attachment.extension)) {
+        input.push({ type: 'text', text: `\n\n[附件：${String(attachment.name || filename).slice(0, 180)}]\n${contents.toString('utf8').slice(0, 200000)}` });
+      } else {
+        input.push({ type: 'text', text: `\n\n用户附加了文件“${String(attachment.name || filename).slice(0, 180)}”，请按需读取：${path.relative(root, filePath)}` });
+      }
+    }
+    const turn = rpc('turn/start', { threadId, input, model: selectedModel.model || selectedModel.id, effort: selectedEffort });
+    await Promise.race([turn, closed]);
+    await closed;
+  } catch (error) {
+    if (!response.writableEnded) send({ type: 'error', message: error.message });
+  } finally {
+    session.busy = false;
+    if (session.threadId) streams.get(session.threadId)?.delete(response);
+    if (!response.writableEnded) response.end();
+  }
+}
+
+async function handleApproval(request, response, user) {
+  const { requestId, decision } = await readJson(request);
+  const approval = pendingApprovals.get(String(requestId));
+  if (!approval) throw new Error('审批请求已失效');
+  if (sessions.get(approval.params.threadId)?.ownerId !== user.id) throw new Error('审批请求属于其他账户');
+  if (approval.method === 'item/permissions/requestApproval') {
+    if (!['accept', 'decline'].includes(decision)) throw new Error('无效的权限决定');
+    const approved = decision === 'accept';
+    pendingApprovals.delete(String(requestId));
+    writeRpc({ id: approval.id, result: { permissions: approved ? approval.params.permissions : {}, scope: 'turn' } });
+    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    response.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  const allowed = ['accept', 'acceptForSession', 'decline', 'cancel'];
+  if (!allowed.includes(decision)) throw new Error('无效的审批决定');
+  const offered = approval.params?.availableDecisions;
+  if (Array.isArray(offered) && !offered.some((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry)) === decision)) throw new Error('Codex 未提供这个审批选项');
+  pendingApprovals.delete(String(requestId));
+  writeRpc({ id: approval.id, result: { decision } });
+  response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify({ ok: true }));
+}
+
+async function handleUpload(request, response, user) {
+  const nameHeader = request.headers['x-file-name'];
+  let originalName = 'attachment';
+  try { if (typeof nameHeader === 'string') originalName = decodeURIComponent(nameHeader); } catch {}
+  originalName = path.basename(originalName).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 180) || 'attachment';
+  const extension = path.extname(originalName).toLowerCase();
+  if (!/^\.[a-z0-9]{1,10}$/.test(extension)) throw new Error('文件类型不支持');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 20 * 1024 * 1024) throw new Error('单个附件不能超过 20 MB');
+    chunks.push(chunk);
+  }
+  if (!size) throw new Error('附件为空');
+  const id = randomUUID();
+  const userDirectory = path.join(dataDirectory, 'uploads', user.id);
+  const filePath = path.join(userDirectory, `${id}${extension}`);
+  await mkdir(userDirectory, { recursive: true, mode: 0o700 });
+  await writeFile(filePath, Buffer.concat(chunks), { mode: 0o600 });
+  response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify({ id, name: originalName, extension, mime: String(request.headers['x-file-type'] || '').slice(0, 100), size }));
+}
+
+async function main() {
+  await startAppServer();
+  await loadAuthState();
+  await loadHistory();
+  const server = http.createServer(async (request, response) => {
+    const url = new URL(request.url, `http://127.0.0.1:${port}`);
+    if (request.method === 'GET' && staticFiles[url.pathname]) {
+      const [name, type] = staticFiles[url.pathname];
+      try { response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' }); response.end(await readFile(path.join(root, 'public', name))); }
+      catch { response.writeHead(404); response.end(); }
+      return;
+    }
+    if (request.method === 'GET' && vendorFiles[url.pathname]) {
+      const [name, type] = vendorFiles[url.pathname];
+      try { response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400' }); response.end(await readFile(path.join(root, 'node_modules', name))); }
+      catch { response.writeHead(404); response.end(); }
+      return;
+    }
+    const katexFont = request.method === 'GET' && url.pathname.match(/^\/vendor\/fonts\/(KaTeX_[A-Za-z0-9_-]+\.(?:woff2?|ttf))$/);
+    if (katexFont) {
+      const extension = path.extname(katexFont[1]);
+      const type = extension === '.woff2' ? 'font/woff2' : extension === '.woff' ? 'font/woff' : 'font/ttf';
+      try { response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'public, max-age=604800' }); response.end(await readFile(path.join(root, 'node_modules/katex/dist/fonts', katexFont[1]))); }
+      catch { response.writeHead(404); response.end(); }
+      return;
+    }
+    if (request.method !== 'GET' && request.headers.origin && request.headers.origin !== `http://127.0.0.1:${port}` && request.headers.origin !== `http://localhost:${port}`) {
+      response.writeHead(403); response.end('Forbidden'); return;
+    }
+    try {
+      if (await handleAuth(request, response, url.pathname)) return;
+      const user = authenticatedUser(request);
+      if (!user && url.pathname.startsWith('/api/')) {
+        response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        response.end(JSON.stringify({ error: '请先登录' }));
+        return;
+      }
+      if (request.method === 'GET' && url.pathname === '/api/models') {
+        try {
+          response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          response.end(JSON.stringify({ models: await getModels() }));
+        } catch (error) {
+          response.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          response.end(JSON.stringify({ error: `读取 Codex 模型失败：${error.message}` }));
+        }
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/api/highlight') { await handleHighlight(request, response); return; }
+      if (request.method === 'GET' && url.pathname === '/api/conversations') {
+        response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        response.end(JSON.stringify({ conversations: history.filter((conversation) => conversation.ownerId === user.id) }));
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/api/codex') await handleChat(request, response, user);
+      else if (request.method === 'POST' && url.pathname === '/api/approval') await handleApproval(request, response, user);
+      else if (request.method === 'POST' && url.pathname === '/api/uploads') await handleUpload(request, response, user);
+      else if (request.method === 'PUT' && url.pathname === '/api/conversations') await saveHistory(request, response, user);
+      else { response.writeHead(404); response.end(); }
+    } catch (error) {
+      if (!response.headersSent) response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ error: error.message }));
+    }
+  });
+  server.listen(port, '127.0.0.1', () => console.log(`Codex assistant running at http://127.0.0.1:${port}`));
+  const shutdown = () => { server.close(); appServer?.kill('SIGTERM'); };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+main().catch((error) => { console.error('Unable to start Codex app-server:', error); process.exitCode = 1; });
