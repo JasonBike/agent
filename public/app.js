@@ -37,8 +37,52 @@ function renderMarkdown(target, text) {
   target.highlightController?.abort();
   if (!markdownRenderer) { target.textContent = text; return; }
   target.innerHTML = markdownRenderer.render(text);
+  decorateFileCitations(target);
   decorateCodeBlocks(target);
   target.highlightTimer = setTimeout(() => highlightCodeBlocks(target), 180);
+}
+
+function decorateFileCitations(target) {
+  const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+  const textNodes = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!node.parentElement?.closest('pre, code')) textNodes.push(node);
+  }
+  for (const node of textNodes) {
+    const source = node.textContent || '';
+    const citations = [...source.matchAll(/:codex-file-citation\{path="([^"]+)"(?:\s+purpose="([^"]*)")?\}/g)];
+    if (!citations.length) continue;
+    const fragment = document.createDocumentFragment();
+    let offset = 0;
+    for (const citation of citations) {
+      fragment.append(document.createTextNode(source.slice(offset, citation.index)));
+      fragment.append(makeFileCitation(citation[1], citation[2] || ''));
+      offset = citation.index + citation[0].length;
+    }
+    fragment.append(document.createTextNode(source.slice(offset)));
+    node.replaceWith(fragment);
+  }
+}
+
+function makeFileCitation(filePath, purpose) {
+  const storedName = filePath.split(/[\\/]/).pop() || '';
+  const fileId = storedName.replace(/\.[^.]+$/, '');
+  const uploadedFile = activeConversation?.messages
+    ?.flatMap((message) => message.attachments || [])
+    .find((attachment) => attachment.id === fileId);
+  const fallbackName = /^[0-9a-f-]{36}$/i.test(fileId)
+    ? `附件${storedName.slice(fileId.length)}`
+    : storedName || '附件';
+  const fileName = uploadedFile?.name || fallbackName;
+  const label = purpose === 'source' ? '参考文件' : purpose === 'generated' ? '生成文件' : '文件引用';
+  const chip = document.createElement('span'); chip.className = 'file-citation';
+  const icon = document.createElement('span'); icon.className = 'file-citation-icon'; icon.textContent = '▤';
+  const copy = document.createElement('span'); copy.className = 'file-citation-copy';
+  const kind = document.createElement('small'); kind.textContent = label;
+  const name = document.createElement('strong'); name.textContent = fileName;
+  copy.append(kind, name); chip.append(icon, copy);
+  return chip;
 }
 
 function decorateCodeBlocks(target) {
@@ -292,15 +336,22 @@ function setBusy(value) {
 function userMessage(text, persist = true, attachments = []) {
   const row = document.createElement('article');
   row.className = 'message user';
+  const card = document.createElement('div'); card.className = 'user-message-card';
   const bubble = document.createElement('div'); bubble.className = 'user-bubble'; bubble.textContent = text;
-  row.append(bubble);
+  card.append(bubble);
   if (attachments.length) {
     const list = document.createElement('div'); list.className = 'user-attachment-list';
     for (const attachment of attachments) {
-      const chip = document.createElement('span'); chip.className = 'user-attachment'; chip.textContent = `${attachment.mime?.startsWith('image/') ? '▧' : '▤'} ${attachment.name}`; list.append(chip);
+      const chip = document.createElement('span'); chip.className = 'user-attachment';
+      const icon = document.createElement('span'); icon.className = 'user-attachment-icon'; icon.textContent = attachment.mime?.startsWith('image/') ? '▧' : '▤';
+      const details = document.createElement('span'); details.className = 'user-attachment-details';
+      const name = document.createElement('strong'); name.className = 'user-attachment-name'; name.textContent = attachment.name;
+      const kind = document.createElement('small'); kind.textContent = attachment.mime?.startsWith('image/') ? '图片附件' : `${(attachment.extension || '').replace('.', '').toUpperCase() || '文件'} 附件`;
+      details.append(name, kind); chip.append(icon, details); list.append(chip);
     }
-    row.append(list);
+    card.append(list);
   }
+  row.append(card);
   messages.append(row);
   if (persist && activeConversation) {
     activeConversation.messages.push({ role: 'user', text, attachments });
