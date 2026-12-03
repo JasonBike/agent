@@ -358,6 +358,19 @@ function userMessage(text, persist = true, attachments = []) {
     persistConversations();
   }
 }
+function createConversationId() {
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  let filled = false;
+  try {
+    if (typeof globalThis.crypto?.getRandomValues === 'function') { globalThis.crypto.getRandomValues(bytes); filled = true; }
+  } catch {}
+  if (!filled) for (let index = 0; index < bytes.length; index++) bytes[index] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 function assistantMessage(record = null, running = true) {
   const row = $('#assistant-template').content.firstElementChild.cloneNode(true);
   const activity = document.createElement('details'); activity.className = 'activity running';
@@ -583,7 +596,7 @@ async function send(text) {
   selectedAttachments = []; renderAttachmentList();
   $('#welcome').classList.add('hidden'); input.value = ''; input.style.height = 'auto';
   if (!activeConversation) {
-    activeConversation = { id: crypto.randomUUID(), threadId: codexSessionId, title: text.slice(0, 64), createdAt: Date.now(), messages: [] };
+    activeConversation = { id: createConversationId(), threadId: codexSessionId, title: text.slice(0, 64), createdAt: Date.now(), messages: [] };
     activeConversationId = activeConversation.id;
     conversations.unshift(activeConversation);
   } else if (!activeConversation.messages.length) activeConversation.title = text.slice(0, 64);
