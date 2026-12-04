@@ -34,6 +34,9 @@ const streams = new Map();
 const pendingApprovals = new Map();
 const pendingRpc = new Map();
 let modelCatalogPromise;
+let rateLimitsCache = null;
+let rateLimitsCacheAt = 0;
+let rateLimitsRequest = null;
 let appServer;
 let rpcSequence = 0;
 let history = [];
@@ -47,13 +50,13 @@ function writeRpc(message) {
   appServer.stdin.write(`${JSON.stringify(message)}\n`);
 }
 
-function rpc(method, params = {}) {
+function rpc(method, params = {}, timeoutMs = 30000) {
   const id = ++rpcSequence;
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       pendingRpc.delete(id);
       reject(new Error(`Codex request timed out: ${method}`));
-    }, 30000);
+    }, timeoutMs);
     pendingRpc.set(id, { resolve, reject, timeout });
     try {
       writeRpc({ method, id, params });
@@ -419,6 +422,21 @@ async function getModels() {
   return modelCatalogPromise;
 }
 
+async function getRateLimits(forceRefresh = false) {
+  const cacheTtlMs = 45_000;
+  if (!forceRefresh && rateLimitsCache && Date.now() - rateLimitsCacheAt < cacheTtlMs) return { rateLimits: rateLimitsCache, fetchedAt: rateLimitsCacheAt };
+  if (rateLimitsRequest) return rateLimitsRequest;
+  rateLimitsRequest = rpc('account/rateLimits/read', { excludeResetCreditDetails: true }, 12000)
+    .then((result) => {
+      if (!result || !result.rateLimits) throw new Error('额度信息暂不可用');
+      rateLimitsCache = result;
+      rateLimitsCacheAt = Date.now();
+      return { rateLimits: result, fetchedAt: rateLimitsCacheAt };
+    })
+    .finally(() => { rateLimitsRequest = null; });
+  return rateLimitsRequest;
+}
+
 async function handleChat(request, response, user) {
   const { prompt, sessionId, model: requestedModel, effort: requestedEffort, attachments = [] } = await readJson(request, 16_000_000);
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) throw new Error('请输入不超过 12000 字的内容');
@@ -583,6 +601,17 @@ async function main() {
         } catch (error) {
           response.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
           response.end(JSON.stringify({ error: `读取 Codex 模型失败：${error.message}` }));
+        }
+        return;
+      }
+      if (request.method === 'GET' && url.pathname === '/api/status') {
+        try {
+          const status = await getRateLimits(url.searchParams.get('refresh') === '1');
+          response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          response.end(JSON.stringify(status));
+        } catch {
+          response.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          response.end(JSON.stringify({ error: '额度信息暂不可用' }));
         }
         return;
       }

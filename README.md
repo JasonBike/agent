@@ -31,6 +31,10 @@ If the installation uses an API key, configure CODEX_API_KEY in the server proce
 
 The model and reasoning effort selectors use the values returned by the signed-in Codex app-server, instead of a hard-coded model catalog. A selected model and effort are passed with each new turn.
 
+The top bar shows the remaining percentage and reset time for the account's 5-hour and weekly Codex limits when app-server provides them. It refreshes once per minute. API-key-only sessions may not expose ChatGPT subscription limits.
+
+The top bar reads `account/rateLimits/read` for the signed-in ChatGPT-backed Codex account and shows remaining percentage and reset time for the 5-hour and weekly windows when provided. API-key-only sessions may not provide these limits.
+
 Use the paperclip button to add up to five files per message, up to 20 MB per file. Images are attached as local image inputs. Text and source files are sent as text context; other file formats are made available under the account's local upload directory for Codex to inspect. Screenshots can also be pasted into the message box.
 
 ## References

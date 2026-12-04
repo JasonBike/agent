@@ -15,6 +15,8 @@ let codexSessionId = null;
 let historySaveTimer = null;
 let selectedAttachments = [];
 let uploadingCount = 0;
+let usageRefreshTimer = null;
+let usageRefreshRequest = null;
 
 function userStorageKey(key) { return `codex:${currentUser?.id || 'anonymous'}:${key}`; }
 
@@ -40,6 +42,13 @@ function renderMarkdown(target, text) {
   decorateFileCitations(target);
   decorateCodeBlocks(target);
   target.highlightTimer = setTimeout(() => highlightCodeBlocks(target), 180);
+}
+
+function appendErrorDetails(target, detail) {
+  const disclosure = document.createElement('details'); disclosure.className = 'error-details';
+  const summary = document.createElement('summary'); summary.textContent = '查看详情';
+  const output = document.createElement('pre'); output.textContent = detail;
+  disclosure.append(summary, output); target.append(disclosure);
 }
 
 function decorateFileCitations(target) {
@@ -152,7 +161,7 @@ async function loadConversationHistory() {
     if (!response.ok) throw new Error(result.error || '无法读取历史对话');
     conversations = Array.isArray(result.conversations) ? result.conversations : [];
   } catch (error) {
-    $('#hint').textContent = `历史记录读取失败：${error.message}`;
+    $('#hint').textContent = '暂时无法加载历史对话，请刷新页面重试。';
     $('#hint').classList.add('error');
   }
   activeConversation = conversations.find((conversation) => conversation.id === activeConversationId)
@@ -198,7 +207,8 @@ function renderTranscript(conversation) {
     const view = assistantMessage(message, false);
     for (const step of message.steps || []) addStep(view, step.id, step.title, step.detail, step.status, false, { startedAtMs: step.startedAtMs, completedAtMs: step.completedAtMs, durationMs: step.durationMs });
     renderMarkdown(view.answer, message.text || '');
-    view.meta.textContent = message.meta || '';
+    if (message.errorDetail) appendErrorDetails(view.answer, message.errorDetail);
+    view.meta.textContent = message.meta === 'Codex 本机会话' ? '' : (message.meta || '');
     setActivity(view, message.activity || '本轮任务已完成', false);
     view.activity.open = false;
   }
@@ -251,12 +261,97 @@ async function loadModels() {
     };
     effortSelect.onchange = () => localStorage.setItem(userStorageKey('effort'), effortSelect.value);
   } catch (error) {
-    modelSelect.replaceChildren(new Option('模型列表不可用', ''));
-    effortSelect.replaceChildren(new Option('不可用', ''));
-    $('#hint').textContent = error.message;
+    modelSelect.replaceChildren(new Option('暂不可用', ''));
+    effortSelect.replaceChildren(new Option('默认', ''));
+    $('#hint').textContent = '暂时无法加载模型，请稍后重试。';
     $('#hint').classList.add('error');
   }
 }
+
+function getUsageWindows(payload) {
+  const snapshots = payload.rateLimits?.rateLimitsByLimitId || {};
+  const snapshot = snapshots.codex || Object.values(snapshots).find((value) => value?.limitId === 'codex') || payload.rateLimits?.rateLimits;
+  const windows = [snapshot?.primary, snapshot?.secondary].filter(Boolean);
+  return {
+    fiveHour: windows.find((window) => Number(window.windowDurationMins) === 300) || null,
+    weekly: windows.find((window) => Number(window.windowDurationMins) === 10080) || null,
+  };
+}
+
+function remainingPercent(window) {
+  if (window?.usedPercent === null || window?.usedPercent === undefined) return null;
+  const used = Number(window?.usedPercent);
+  return Number.isFinite(used) ? Math.max(0, Math.min(100, Math.round(100 - used))) : null;
+}
+
+function usageResetText(window) {
+  const seconds = Number(window?.resetsAt);
+  if (!Number.isFinite(seconds) || seconds <= 0) return '重置时间暂不可用';
+  const time = new Date(seconds * 1000);
+  if (Number.isNaN(time.getTime())) return '重置时间暂不可用';
+  return `重置：${time.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+}
+
+function renderUsageWindow(prefix, window, missingText = '暂不可用') {
+  const remaining = remainingPercent(window);
+  const label = remaining === null ? missingText : `剩余 ${remaining}%`;
+  $(`#usage-${prefix}-summary`).textContent = remaining === null ? '—' : `${remaining}%`;
+  $(`#usage-${prefix}-label`).textContent = label;
+  $(`#usage-${prefix}-progress`).style.width = remaining === null ? '0%' : `${remaining}%`;
+  $(`#usage-${prefix}-reset`).textContent = window ? usageResetText(window) : missingText;
+  $(`#usage-${prefix}-summary`).title = window ? usageResetText(window) : missingText;
+}
+
+function renderUsageUnavailable(message = '额度暂不可用，请稍后重试。') {
+  renderUsageWindow('five', null);
+  renderUsageWindow('week', null);
+  $('#usage-updated').textContent = message;
+}
+
+function loadUsageStatus(forceRefresh = false) {
+  if (!currentUser) return Promise.resolve();
+  if (usageRefreshRequest) return usageRefreshRequest;
+  const button = $('#usage-refresh');
+  button.disabled = true;
+  usageRefreshRequest = (async () => {
+    try {
+      const response = await fetch(`/api/status${forceRefresh ? '?refresh=1' : ''}`, { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || '额度暂不可用');
+      if (!currentUser) return;
+      const { fiveHour, weekly } = getUsageWindows(result);
+      const noFiveHourWindow = !fiveHour && weekly;
+      renderUsageWindow('five', fiveHour, noFiveHourWindow ? '当前没有此时段' : '暂不可用');
+      renderUsageWindow('week', weekly, '暂不可用');
+      const updatedAt = Number(result.fetchedAt) || Date.now();
+      $('#usage-updated').textContent = `更新于 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} · 每分钟自动更新`;
+    } catch {
+      if (currentUser) renderUsageUnavailable();
+    } finally {
+      button.disabled = false;
+      usageRefreshRequest = null;
+    }
+  })();
+  return usageRefreshRequest;
+}
+
+function startUsagePolling() {
+  $('#usage-details').hidden = false;
+  void loadUsageStatus();
+  if (!usageRefreshTimer) usageRefreshTimer = setInterval(() => { if (!document.hidden) void loadUsageStatus(); }, 60_000);
+}
+
+function stopUsagePolling() {
+  clearInterval(usageRefreshTimer);
+  usageRefreshTimer = null;
+  $('#usage-details').hidden = true;
+  $('#usage-details').open = false;
+  renderUsageUnavailable('登录后查看额度');
+}
+
+$('#usage-refresh').addEventListener('click', (event) => { event.preventDefault(); void loadUsageStatus(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && currentUser) void loadUsageStatus(); });
+document.addEventListener('click', (event) => { if (!event.target.closest('#usage-details')) $('#usage-details').open = false; });
 
 function selectAuthMode(mode) {
   authMode = mode;
@@ -266,8 +361,8 @@ function selectAuthMode(mode) {
   $('#auth-username').autocomplete = registering ? 'username' : 'username';
   $('#auth-password').autocomplete = registering ? 'new-password' : 'current-password';
   $('#auth-heading').textContent = registering ? '创建你的账户' : '欢迎回来';
-  $('#auth-eyebrow').textContent = registering ? 'A NEW SPACE OF YOUR OWN' : 'WELCOME BACK';
-  $('#auth-subtitle').textContent = registering ? '创建账户，开始使用本机 Codex 工作台。' : '登录后继续你的对话与工作。';
+  $('#auth-eyebrow').textContent = registering ? '创建账户' : '账户登录';
+  $('#auth-subtitle').textContent = registering ? '填写信息，开始记录灵感与计划。' : '登录后继续你的对话与工作。';
   $('#auth-submit').textContent = registering ? '创建账户' : '登录';
   $('#auth-error').hidden = true;
   document.querySelectorAll('[data-auth-mode]').forEach((button) => button.classList.toggle('active', button.dataset.authMode === mode));
@@ -283,6 +378,7 @@ async function enterWorkspace(user) {
   $('#auth-screen').hidden = true;
   $('#app').classList.remove('auth-locked');
   await Promise.all([loadModels(), loadConversationHistory()]);
+  startUsagePolling();
 }
 
 async function initializeAuth() {
@@ -293,7 +389,7 @@ async function initializeAuth() {
     else $('#auth-screen').hidden = false;
   } catch {
     $('#auth-screen').hidden = false;
-    $('#auth-error').textContent = '无法连接本地服务，请重新加载页面。';
+    $('#auth-error').textContent = '暂时无法连接，请刷新页面重试。';
     $('#auth-error').hidden = false;
   }
 }
@@ -319,6 +415,7 @@ $('#auth-form').addEventListener('submit', async (event) => {
 $('#logout').addEventListener('click', async () => {
   if (busy) return;
   await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  stopUsagePolling();
   currentUser = null; conversations = []; activeConversation = null; activeConversationId = null; codexSessionId = null;
   selectedAttachments = []; renderAttachmentList();
   messages.replaceChildren(); $('#history').replaceChildren(); $('#auth-screen').hidden = false; $('#app').classList.add('auth-locked');
@@ -374,7 +471,7 @@ function createConversationId() {
 function assistantMessage(record = null, running = true) {
   const row = $('#assistant-template').content.firstElementChild.cloneNode(true);
   const activity = document.createElement('details'); activity.className = 'activity running';
-  activity.innerHTML = '<summary class="activity-header"><span class="spark">✧</span><span class="activity-label">正在连接 Codex</span><span class="activity-count"></span><span class="activity-duration"></span><span class="chevron">›</span></summary><div class="activity-list"></div>';
+  activity.innerHTML = '<summary class="activity-header"><span class="spark">✧</span><span class="activity-label">正在准备</span><span class="activity-count"></span><span class="activity-duration"></span><span class="chevron">›</span></summary><div class="activity-list"></div>';
   $('.activity-slot', row).append(activity); messages.append(row);
   const view = { row, activity, list: $('.activity-list', activity), answer: $('.answer', row), meta: $('.message-meta', row), steps: new Map(), stepTiming: new Map(), messageParts: new Map(), record, activityElapsedMs: 0, activityStartedAt: running ? Date.now() : null, timer: null };
   if (running) view.timer = setInterval(() => updateTimers(view), 100);
@@ -398,7 +495,30 @@ function updateTimers(view) {
     $('.step-duration', element).textContent = formatDuration(elapsed);
   }
 }
+function friendlyActivity(text) {
+  const knownLabels = {
+    '正在连接本机 Codex': '正在准备',
+    '正在思考和处理': '正在思考',
+    '等待你确认': '需要你选择',
+    '本轮任务已完成': '已完成',
+    '你已拒绝操作，任务已停止': '已取消，任务已停止',
+  };
+  return knownLabels[text] || text;
+}
+function friendlyStepTitle(title) {
+  const knownTitles = {
+    '思考过程': '思考中',
+    '执行命令': '执行操作',
+    '文件变更': '更新内容',
+    '任务计划': '整理步骤',
+    '运行错误': '遇到问题',
+  };
+  if (knownTitles[title]) return knownTitles[title];
+  if (String(title).startsWith('调用工具')) return '整理信息';
+  return title;
+}
 function setActivity(view, text, running = true) {
+  text = friendlyActivity(text);
   const now = Date.now();
   if (view.activityStartedAt !== null && !running) {
     view.activityElapsedMs += now - view.activityStartedAt;
@@ -412,6 +532,7 @@ function setActivity(view, text, running = true) {
   if (view.record) { view.record.activity = text; persistConversations(); }
 }
 function addStep(view, id, title, detail = '', status = 'done', persist = true, incomingTiming = {}) {
+  title = friendlyStepTitle(title);
   let step = view.steps.get(id);
   if (!step) {
     step = document.createElement('details'); step.className = 'step';
@@ -442,7 +563,7 @@ function addStep(view, id, title, detail = '', status = 'done', persist = true, 
   $('.activity-count', view.activity).textContent = `${view.steps.size} 步`;
   keepBottom();
 }
-function finish(view, label = '本轮任务已完成') {
+function finish(view, label = '已完成') {
   setActivity(view, label, false); view.activity.open = false;
   view.meta.textContent = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   if (view.record) view.record.meta = view.meta.textContent;
@@ -456,45 +577,52 @@ function renderMessageParts(view) {
   persistConversations(); keepBottom();
 }
 function eventDetail(item) {
-  const typeMap = { agentMessage: 'agent_message', commandExecution: 'command_execution', fileChange: 'file_change', mcpToolCall: 'mcp_tool_call', webSearch: 'web_search', todoList: 'todo_list' };
+  const typeMap = { agentMessage: 'agent_message', commandExecution: 'command_execution', fileChange: 'file_change', mcpToolCall: 'mcp_tool_call', webSearch: 'web_search', todoList: 'todo_list', imageGeneration: 'image_generation' };
   const type = typeMap[item.type] || item.type;
   if (type === 'agent_message') return ['回复', item.text || ''];
   if (type === 'reasoning') {
     const summary = Array.isArray(item.summary) ? item.summary.map((part) => part.text || part.summary || '').filter(Boolean).join('\n') : item.summary;
     const content = Array.isArray(item.content) ? item.content.map((part) => part.text || '').filter(Boolean).join('\n') : item.content;
-    return ['思考过程', summary || content || item.text || 'Codex 完成了一个思考步骤。'];
+    return ['思考中', summary || content || item.text || '正在整理思路。'];
   }
-  if (type === 'command_execution') return ['执行命令', [item.command, item.cwd && `目录：${item.cwd}`, item.aggregatedOutput || item.aggregated_output, (item.exitCode ?? item.exit_code) != null && `退出码：${item.exitCode ?? item.exit_code}`].filter(Boolean).join('\n\n')];
-  if (type === 'mcp_tool_call') return [`调用工具 ${item.tool || ''}`.trim(), JSON.stringify({ arguments: item.arguments, result: item.result, error: item.error }, null, 2)];
-  if (type === 'web_search') return ['搜索资料', item.query || ''];
-  if (type === 'file_change') return ['文件变更', JSON.stringify(item.changes || item, null, 2)];
-  if (type === 'todo_list') return ['任务计划', JSON.stringify(item.items || item, null, 2)];
-  if (type === 'error') return ['运行错误', item.message || ''];
-  return [type, JSON.stringify(item, null, 2)];
+  if (type === 'command_execution') return ['执行操作', [item.command && `操作内容：${item.command}`, item.cwd && `位置：${item.cwd}`, item.aggregatedOutput || item.aggregated_output, (item.exitCode ?? item.exit_code) != null && `结果：${item.exitCode ?? item.exit_code}`].filter(Boolean).join('\n\n')];
+  if (type === 'mcp_tool_call') {
+    const toolName = String(item.tool || '');
+    const title = /search|browser|web/i.test(toolName) ? '查找资料' : /file|read/i.test(toolName) ? '查看内容' : '整理信息';
+    return [title, JSON.stringify({ arguments: item.arguments, result: item.result, error: item.error }, null, 2)];
+  }
+  if (type === 'web_search') return ['查找资料', item.query || ''];
+  if (type === 'image_generation') return ['生成图片', item.prompt || item.description || ''];
+  if (type === 'file_change') return ['更新内容', JSON.stringify(item.changes || item, null, 2)];
+  if (type === 'todo_list') return ['整理步骤', JSON.stringify(item.items || item, null, 2)];
+  if (type === 'error') return ['遇到问题', item.message || ''];
+  return ['处理内容', JSON.stringify(item, null, 2)];
 }
 function showApproval(view, approval) {
   const { requestId, method, params = {} } = approval;
   const card = document.createElement('section'); card.className = 'plan-card approval-card';
   const isFile = method === 'item/fileChange/requestApproval';
   const isPermissions = method === 'item/permissions/requestApproval';
-  const title = isFile ? 'Codex 请求应用文件修改' : isPermissions ? 'Codex 请求额外权限' : 'Codex 请求执行命令';
+  const title = isFile ? '准备更新文件' : isPermissions ? '需要访问更多内容' : '准备进行一项操作';
   const permissionDetails = [];
   const fileSystem = params.permissions?.fileSystem;
   for (const entry of fileSystem?.entries || []) {
-    const target = entry.path?.path || entry.path?.pattern || entry.path?.value?.kind || '项目路径';
-    permissionDetails.push(`${entry.access === 'write' ? '写入' : entry.access === 'read' ? '读取' : '限制'}：${target}`);
+    const target = entry.path?.path || entry.path?.pattern || entry.path?.value?.kind || '相关内容';
+    permissionDetails.push(`${entry.access === 'write' ? '修改' : entry.access === 'read' ? '查看' : '访问'}：${target}`);
   }
-  for (const target of fileSystem?.write || []) permissionDetails.push(`写入：${target}`);
-  for (const target of fileSystem?.read || []) permissionDetails.push(`读取：${target}`);
-  if (params.permissions?.network?.enabled) permissionDetails.push('允许网络访问');
-  const detail = [params.command, params.cwd && `工作目录：${params.cwd}`, params.reason, params.grantRoot && `请求写入：${params.grantRoot}`, ...permissionDetails].filter(Boolean).join('\n');
+  for (const target of fileSystem?.write || []) permissionDetails.push(`修改：${target}`);
+  for (const target of fileSystem?.read || []) permissionDetails.push(`查看：${target}`);
+  if (params.permissions?.network?.enabled) permissionDetails.push('访问网络');
+  const detail = [params.command && `操作内容：${params.command}`, params.cwd && `位置：${params.cwd}`, params.grantRoot && `涉及位置：${params.grantRoot}`, ...permissionDetails].filter(Boolean).join('\n');
   const decisions = Array.isArray(params.availableDecisions) ? params.availableDecisions : [];
   const approvedDecision = isPermissions ? 'accept' : decisions.includes('accept') ? 'accept' : decisions.includes('acceptForSession') ? 'acceptForSession' : 'accept';
   const rejectedDecision = decisions.includes('decline') ? 'decline' : decisions.includes('cancel') ? 'cancel' : 'decline';
-  const rejectedLabel = isPermissions ? '拒绝' : rejectedDecision === 'cancel' ? '拒绝并停止' : '拒绝';
-  setActivity(view, '等待你确认', false);
-  card.innerHTML = `<div class="plan-head">${title}<span>${isPermissions ? '只对本轮生效' : '操作前需要你确认'}</span></div><div class="plan-main"><p class="approval-detail"></p><div class="plan-actions"><button class="primary" type="button">${isPermissions ? '允许本轮' : approvedDecision === 'acceptForSession' ? '本会话都允许' : '批准一次'}</button><button type="button">${rejectedLabel}</button></div></div>`;
-  $('.approval-detail', card).textContent = detail || (isFile ? 'Codex 希望应用本轮生成的文件修改。' : isPermissions ? 'Codex 请求对工作区进行额外访问。' : 'Codex 希望执行一项受权限策略限制的操作。');
+  const rejectedLabel = rejectedDecision === 'cancel' ? '停止任务' : '暂不';
+  const acceptedLabel = approvedDecision === 'acceptForSession' ? '记住此选择' : isPermissions ? '允许这次' : '继续';
+  setActivity(view, '需要你选择', false);
+  card.innerHTML = `<div class="plan-head">${title}<span>${isPermissions ? '仅对当前任务有效' : '选择如何继续'}</span></div><div class="plan-main"><p class="approval-summary"></p>${detail ? '<details class="approval-expand"><summary>查看操作内容</summary><p class="approval-detail"></p></details>' : ''}<div class="plan-actions"><button class="primary" type="button">${acceptedLabel}</button><button type="button">${rejectedLabel}</button></div></div>`;
+  $('.approval-summary', card).textContent = params.reason || (isFile ? '将应用本次生成的文件修改。' : isPermissions ? '此操作需要访问当前任务之外的内容。' : '即将执行一项操作。');
+  if (detail) $('.approval-detail', card).textContent = detail;
   $('.activity-slot', view.row).after(card); keepBottom();
   const buttons = card.querySelectorAll('button');
   return new Promise(resolve => {
@@ -504,13 +632,13 @@ function showApproval(view, approval) {
       settled = true; buttons.forEach(button => { button.disabled = true; });
       try {
         const response = await fetch('/api/approval', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId, decision }) });
-        if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || '审批提交失败');
-        card.querySelector('.plan-head span').textContent = decision === 'accept' ? '已批准，Codex 继续执行' : '已拒绝，Codex 将按结果继续';
+        if (!response.ok) throw new Error('暂时无法保存你的选择，请重试。');
+        card.querySelector('.plan-head span').textContent = decision === 'accept' || decision === 'acceptForSession' ? '正在继续' : '这一步已取消';
         card.querySelector('.plan-actions').remove();
         resolve(true);
       } catch (error) {
         settled = false; buttons.forEach(button => { button.disabled = false; });
-        card.querySelector('.plan-head span').textContent = error.message;
+        card.querySelector('.plan-head span').textContent = error.message || '暂时无法保存你的选择，请重试。';
       }
     };
     buttons[0].onclick = () => decide(approvedDecision);
@@ -519,7 +647,7 @@ function showApproval(view, approval) {
   });
 }
 async function runCodex(view, prompt, attachments) {
-  setActivity(view, '正在连接本机 Codex');
+  setActivity(view, '正在准备');
   const response = await fetch('/api/codex', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, sessionId: codexSessionId, model: $('#model-select').value, effort: $('#effort-select').value || undefined, attachments }), signal: controller.signal });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `请求失败（${response.status}）`);
   const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ''; let doneReceived = false; let interrupted = false;
@@ -561,9 +689,9 @@ async function runCodex(view, prompt, attachments) {
       if (payload.type === 'error') throw new Error(payload.message);
       if (payload.type === 'done') { doneReceived = true; continue; }
       const event = payload.event;
-      if (event.type === 'turn.started') setActivity(view, '正在思考和处理');
-      if (event.type === 'turn.interrupted') { interrupted = true; finish(view, '你已拒绝操作，任务已停止'); continue; }
-      if (event.type === 'turn.failed' || event.type === 'error') throw new Error(event.error?.message || event.message || 'Codex 运行失败');
+      if (event.type === 'turn.started') setActivity(view, '正在思考');
+      if (event.type === 'turn.interrupted') { interrupted = true; finish(view, '已取消，任务已停止'); continue; }
+      if (event.type === 'turn.failed' || event.type === 'error') throw new Error(event.error?.message || event.message || '请求暂时没有完成。');
       if (!event.item) continue;
       const item = event.item;
       if (item.type === 'userMessage' || item.type === 'user_message') continue;
@@ -579,14 +707,13 @@ async function runCodex(view, prompt, attachments) {
         completedAtMs: item.completedAtMs,
         durationMs: item.durationMs ?? item.duration_ms,
       });
-      setActivity(view, running ? `正在${title}` : '正在思考和处理');
+      setActivity(view, running ? (title === '思考中' ? '正在思考' : `正在${title}`) : '正在继续');
     }
   }
   if (!doneReceived) throw new Error('连接提前中断，请重试');
   if (view.record) view.record.status = interrupted ? 'interrupted' : 'completed';
   if (!view.steps.size) view.activity.remove(); else if (!interrupted) finish(view);
-  if (!view.answer.textContent) renderMarkdown(view.answer, '本轮没有返回文字结果。');
-  view.meta.textContent = 'Codex 本机会话';
+  if (!view.answer.textContent) renderMarkdown(view.answer, '这次没有生成文字内容。');
 }
 async function send(text) {
   text = text.trim();
@@ -602,15 +729,19 @@ async function send(text) {
   } else if (!activeConversation.messages.length) activeConversation.title = text.slice(0, 64);
   $('#chat-title').textContent = activeConversation.title;
   userMessage(text, true, attachments);
-  const record = { role: 'assistant', text: '', activity: '正在连接本机 Codex', steps: [], meta: '', status: 'running', attachments: [] };
+  const record = { role: 'assistant', text: '', activity: '正在准备', steps: [], meta: '', status: 'running', attachments: [] };
   activeConversation.messages.push(record); persistConversations(); renderHistory();
   const view = assistantMessage(record);
   controller = new AbortController(); setBusy(true); keepBottom();
   try { await runCodex(view, text, attachments); }
   catch (error) {
-    finish(view, error.name === 'AbortError' ? '已停止' : '运行遇到问题');
+    finish(view, error.name === 'AbortError' ? '已停止' : '暂时没有完成');
     record.status = error.name === 'AbortError' ? 'interrupted' : 'error';
-    if (error.name !== 'AbortError') { record.text = error.message; const note = document.createElement('p'); note.className = 'error'; note.textContent = error.message; view.answer.append(note); }
+    if (error.name !== 'AbortError') {
+      record.text = '这次没有完成，请稍后重试。'; record.errorDetail = error.message;
+      const note = document.createElement('p'); note.className = 'error'; note.textContent = record.text; view.answer.append(note);
+      appendErrorDetails(view.answer, record.errorDetail);
+    }
     else if (!view.answer.textContent) { record.text = '已停止当前任务。'; renderMarkdown(view.answer, record.text); }
     persistConversations();
   } finally { controller = null; setBusy(false); keepBottom(); input.focus(); }
