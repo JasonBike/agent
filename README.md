@@ -4,7 +4,7 @@ A local Codex workspace with streamed activity, collapsible steps, and real appr
 
 ## Run
 
-Requires Node.js 18+ and the Codex CLI installed and authenticated on the same machine.
+Requires Node.js 24+ and the Codex CLI installed and authenticated on the same machine.
 
     npm ci
     npm start
@@ -17,7 +17,9 @@ For a container or a LAN deployment, set `BIND_HOST=0.0.0.0` and set `APP_ORIGIN
 
 The Node server starts the official codex app-server over stdio and speaks its JSON-RPC protocol. The browser sends a prompt to the local server. App-server creates or resumes a Codex thread, streams thread events through Server-Sent Events, and can send command or file-change approval requests to the browser. Approve and Reject send the corresponding JSON-RPC response back to the pending app-server request. Conversation titles are read from Codex thread metadata and follow app-server name updates.
 
-Conversation transcripts, the active Codex thread ID, and timestamps are saved in .data/conversations.json, which is created locally and excluded from Git. The browser stores the active conversation ID and model preferences. The model picker is populated from the app-server model/list endpoint. Codex threads are saved under the current OS user's Codex home, so the app-server process must run as the same OS user that owns the Codex login and session files. Back up both .data and the Codex home directory if you need to move the full history to another machine.
+Conversation transcripts, usage summaries, and search indexes are saved in `.data/history.sqlite`. The sidebar loads titles in pages and requests the transcript when a conversation is opened. The workspace fetches stored counts and token buckets for the selected period. Keep the full `.data` directory on persistent storage. Stop the service before making a filesystem backup of that directory.
+
+The browser stores the active conversation ID and model preferences. The model picker is populated from the app-server model/list endpoint. Codex threads are saved under the current OS user's Codex home, so the app-server process must run as the same OS user that owns the Codex login and session files. Back up both `.data` and the Codex home directory if you need to move the full history to another machine.
 
 The local account screen supports username/password registration and login. Usernames accept 2–32 Unicode letters or digits, underscores, and hyphens. Passwords are stored as scrypt hashes and sessions use HttpOnly cookies. On first startup the app creates a registration code in .data/registration-code and prints it in the server terminal. For deployment, set CODEX_REGISTRATION_CODE in the service environment. The code is shared by people registering on that instance.
 

@@ -8,6 +8,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import hljs from 'highlight.js';
+import { openHistoryStore } from './history-store.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4173);
@@ -19,7 +20,6 @@ if (process.env.APP_ORIGIN) {
   allowedOrigins.add(url.origin);
 }
 const dataDirectory = path.join(root, '.data');
-const historyPath = path.join(dataDirectory, 'conversations.json');
 const accountsPath = path.join(dataDirectory, 'accounts.json');
 const registrationCodePath = path.join(dataDirectory, 'registration-code');
 const scrypt = promisify(scryptCallback);
@@ -46,15 +46,13 @@ const streams = new Map();
 const pendingApprovals = new Map();
 const pendingRpc = new Map();
 const historyTurns = new Map();
-let historyCheckpoint = null;
 let modelCatalogPromise;
 let rateLimitsCache = null;
 let rateLimitsCacheAt = 0;
 let rateLimitsRequest = null;
 let appServer;
 let rpcSequence = 0;
-let history = [];
-let historyWrite = Promise.resolve();
+let historyStore;
 let authState = { users: [], sessions: [] };
 let authWrite = Promise.resolve();
 let requiredRegistrationCode = process.env.CODEX_REGISTRATION_CODE || '';
@@ -127,14 +125,15 @@ function recordReplyText(run, itemId, text, append) {
   run.parts.set(itemId, append ? (run.parts.get(itemId) || '') + text : text);
   run.reply.text = [...run.parts.values()].filter(Boolean).join('\n\n');
   run.conversation.updatedAt = Date.now();
-  scheduleHistoryCheckpoint();
+  scheduleHistoryCheckpoint(run);
 }
 
-function scheduleHistoryCheckpoint() {
-  if (historyCheckpoint === null) {
-    historyCheckpoint = setTimeout(() => {
-      historyCheckpoint = null;
-      void persistHistory().catch(error => console.error('Could not save reply in progress:', error.message));
+function scheduleHistoryCheckpoint(run) {
+  if (!run.checkpoint) {
+    run.checkpoint = setTimeout(() => {
+      run.checkpoint = null;
+      try { historyStore.save([run.conversation], { indexText: false }); }
+      catch (error) { console.error('Could not save reply in progress:', error.message); }
     }, 350);
   }
 }
@@ -163,19 +162,23 @@ function recordTurnUsage(session, { turnId, tokenUsage }) {
   if (!delta) return;
   const current = run.reply.usage;
   run.reply.usage = Object.fromEntries(tokenFields.map(field => [field, (current?.[field] || 0) + delta[field]]));
-  scheduleHistoryCheckpoint();
+  scheduleHistoryCheckpoint(run);
 }
 
 function finishHistoryTurn(run, status, error) {
   if (!run) return Promise.resolve();
   if (run.saved) return run.saved;
+  clearTimeout(run.checkpoint);
   run.reply.status = ['completed', 'interrupted'].includes(status) ? status : 'error';
   run.reply.activity = status === 'completed' ? '已完成' : status === 'interrupted' ? '回复未完成' : '回复失败';
   run.reply.errorDetail = typeof error?.message === 'string' ? error.message.slice(0, 4000) : '';
   run.reply.meta = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   run.conversation.updatedAt = Date.now();
   run.conversation.revision++;
-  run.saved = persistHistory().then(() => { run.ready = true; });
+  run.saved = Promise.resolve().then(() => {
+    historyStore.save([run.conversation]);
+    run.ready = true;
+  });
   return run.saved;
 }
 
@@ -445,12 +448,7 @@ async function handleAuth(request, response, pathname) {
     const salt = randomBytes(16).toString('hex');
     const passwordHash = (await scrypt(password, salt, 64)).toString('hex');
     const user = { id: randomUUID(), name: cleanUsername, username: cleanUsername, salt, passwordHash, createdAt: Date.now() };
-    const firstAccount = authState.users.length === 0;
     authState.users.push(user);
-    if (firstAccount) {
-      history = history.map((conversation) => conversation.ownerId ? conversation : { ...conversation, ownerId: user.id });
-      await persistHistory();
-    }
     await createLoginSession(user, response, request);
     return true;
   }
@@ -519,67 +517,28 @@ function cleanConversation(value) {
   };
 }
 
-async function loadHistory() {
-  try {
-    const parsed = JSON.parse(await readFile(historyPath, 'utf8'));
-    if (Array.isArray(parsed)) history = parsed.map(cleanConversation).filter(Boolean);
-  } catch (error) {
-    if (error.code !== 'ENOENT') console.error('Could not load local conversation history:', error.message);
+async function saveReplyDetails(request, response, user, id) {
+  const { revision, activity, meta, steps } = await readJson(request, 1_000_000);
+  const conversation = historyStore.get(user.id, id);
+  const run = historyTurns.get(`${user.id}/${id}`);
+  const reply = conversation?.messages.at(-1);
+  if (!reply || reply.role !== 'assistant' || conversation.revision !== revision || (run && !run.ready)) {
+    response.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+    response.end(JSON.stringify({ error: '这条对话已在其他页面更新' }));
+    return;
   }
-}
-
-function persistHistory() {
-  const snapshot = history;
-  historyWrite = historyWrite.catch(() => {}).then(async () => {
-    await mkdir(dataDirectory, { recursive: true });
-    const tempPath = `${historyPath}.${process.pid}.tmp`;
-    await writeFile(tempPath, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o600 });
-    await rename(tempPath, historyPath);
-  });
-  return historyWrite;
-}
-
-async function saveHistory(request, response, user) {
-  const body = await readJson(request, 16_000_000);
-  const single = Object.hasOwn(body, 'conversation');
-  const values = single ? [body.conversation] : body.conversations;
-  if (!Array.isArray(values)) throw new Error('历史记录格式无效');
-  const incoming = values.map(cleanConversation);
-  if (incoming.some(conversation => !conversation)) throw new Error('历史记录格式无效');
-  const updated = new Map();
-  for (const conversation of incoming) {
-    if (conversation.ownerId && conversation.ownerId !== user.id) throw new Error('不能修改其他账户的对话');
-    const threadOwner = history.find((item) => item.threadId && item.threadId === conversation.threadId && item.ownerId !== user.id);
-    if (threadOwner) throw new Error('Codex 线程属于其他账户');
-    const previous = history.find(item => item.ownerId === user.id && item.id === conversation.id);
-    const run = historyTurns.get(`${user.id}/${conversation.id}`);
-    if ((run && !run.ready) ||
-        (previous && (conversation.revision !== previous.revision || conversation.messages.length < previous.messages.length))) {
-      response.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
-      response.end(JSON.stringify({ error: '这条对话已在其他页面更新' }));
-      return;
-    }
-    // The server owns usage bookkeeping. A client saving display metadata
-    // cannot overwrite or supply token figures.
-    for (const [index, message] of conversation.messages.entries()) {
-      message.usage = previous?.messages[index]?.usage ?? null;
-      message.createdAt = previous?.messages[index]?.createdAt ?? null;
-    }
-    conversation.ownerId = user.id;
-    conversation.revision = (previous?.revision ?? 0) + 1;
-    updated.set(conversation.id, conversation);
-  }
-  history = [...updated.values(), ...history.filter(item => item.ownerId !== user.id || !updated.has(item.id))]
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-  await persistHistory();
+  const [details] = cleanConversation({ id, title: '', messages: [{ activity, meta, steps }] }).messages;
+  Object.assign(reply, { activity: details.activity, meta: details.meta, steps: details.steps });
+  conversation.revision++;
+  historyStore.save([conversation], { indexText: false });
   response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-  response.end(JSON.stringify({ ok: true, ...(single && { revision: incoming[0].revision }) }));
+  response.end(JSON.stringify({ revision: conversation.revision }));
 }
 
 function beginHistoryTurn(user, id, revision, threadId, prompt, attachments) {
   if (typeof id !== 'string' || !id || id.length > 100) throw new Error('无效的对话 ID');
   const key = `${user.id}/${id}`;
-  let conversation = history.find(item => item.ownerId === user.id && item.id === id);
+  let conversation = historyStore.get(user.id, id);
   if (historyTurns.has(key)) throw new Error('这条对话仍在处理中，请稍后重试');
   if ((conversation?.revision ?? 0) !== revision || (conversation?.threadId ?? null) !== (threadId ?? null)) {
     throw new Error('这条对话已更新，请刷新页面后再发送');
@@ -587,7 +546,6 @@ function beginHistoryTurn(user, id, revision, threadId, prompt, attachments) {
   const now = Date.now();
   if (!conversation) {
     conversation = { id, ownerId: user.id, title: prompt.slice(0, 64), threadId: null, createdAt: now, updatedAt: now, revision: 0, messages: [] };
-    history = [conversation, ...history];
   }
   const [question, assistant] = cleanConversation({
     id, title: conversation.title, messages: [
@@ -685,29 +643,27 @@ function workspaceSummary(user, days, timeZone) {
     conversations: 0, prompts: 0, attachments: 0, measuredTurns: 0,
     unmeasuredTurns: 0, usage: zero(), daily: [...daily.values()],
   };
-  const attachments = new Set();
-  for (const conversation of history) {
-    if (conversation.ownerId !== user.id) continue;
-    summary.conversations++;
-    for (const message of conversation.messages) {
-      if (message.role === 'user') summary.prompts++;
-      for (const attachment of message.attachments || []) if (attachment.id) attachments.add(attachment.id);
-      if (message.role !== 'assistant') continue;
-      if (!message.createdAt || !message.usage) {
-        if (message.status !== 'running') summary.unmeasuredTurns++;
-        continue;
-      }
-      const day = daily.get(dateFormat.format(new Date(message.createdAt)));
-      if (!day) continue;
-      for (const field of tokenFields) {
-        day[field] += message.usage[field];
-        summary.usage[field] += message.usage[field];
-      }
-      day.measuredTurns++;
-      summary.measuredTurns++;
-    }
+  const counts = historyStore.stats(user.id);
+  if (counts) {
+    summary.conversations = counts.conversations;
+    summary.prompts = counts.prompts;
+    summary.attachments = counts.attachments;
+    summary.unmeasuredTurns = counts.unmeasured;
   }
-  summary.attachments = attachments.size;
+  // Read only this account's recorded minutes around the requested date range.
+  // Bucketing them here preserves the browser's time zone and its DST rules.
+  const minute = today / 60000;
+  const columns = ['total', 'input', 'cached', 'output', 'reasoning'];
+  for (const row of historyStore.usage(user.id, minute - days * 1440, minute + 2880)) {
+    const day = daily.get(dateFormat.format(new Date(row.minute * 60000)));
+    if (!day) continue;
+    for (const [index, field] of tokenFields.entries()) {
+      day[field] += row[columns[index]];
+      summary.usage[field] += row[columns[index]];
+    }
+    day.measuredTurns += row.turns;
+    summary.measuredTurns += row.turns;
+  }
   return summary;
 }
 
@@ -722,7 +678,7 @@ async function handleChat(request, response, user) {
   let failure;
   try {
     if (run) {
-      await persistHistory();
+      historyStore.save([run.conversation]);
       if (!response.destroyed) {
         openReplyStream(response);
         attachReplyStream(run, response);
@@ -741,8 +697,7 @@ async function handleChat(request, response, user) {
       session = sessions.get(sessionId);
       if (session && session.ownerId !== user.id) throw new Error('Codex 会话属于其他账户');
       if (!session) {
-        const ownedConversation = history.find((item) => item.ownerId === user.id && item.threadId === sessionId);
-        if (!ownedConversation) throw new Error('找不到这条账户下的 Codex 会话');
+        if (!historyStore.ownsThread(user.id, sessionId)) throw new Error('找不到这条账户下的 Codex 会话');
         session = { threadId: sessionId, ownerId: user.id, busy: false };
         sessions.set(sessionId, session);
       }
@@ -765,7 +720,7 @@ async function handleChat(request, response, user) {
     const threadId = session.threadId;
     if (run) {
       run.conversation.threadId = threadId;
-      await persistHistory();
+      historyStore.save([run.conversation], { indexText: false });
     }
     if (!run) {
       if (!streams.has(threadId)) streams.set(threadId, new Set());
@@ -929,9 +884,9 @@ async function serveUpload(response, user, file, preview) {
 }
 
 async function main() {
-  await startAppServer();
   await loadAuthState();
-  await loadHistory();
+  historyStore = await openHistoryStore(dataDirectory);
+  await startAppServer();
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, `http://127.0.0.1:${port}`);
     if (request.method === 'GET' && staticFiles[url.pathname]) {
@@ -990,15 +945,26 @@ async function main() {
       }
       if (request.method === 'POST' && url.pathname === '/api/highlight') { await handleHighlight(request, response); return; }
       if (request.method === 'GET' && url.pathname === '/api/conversations') {
-        const conversations = history.filter(conversation => conversation.ownerId === user.id);
+        const query = (url.searchParams.get('q') || '').trim().slice(0, 120);
+        const requestedOffset = Number(url.searchParams.get('offset'));
+        const offset = Number.isSafeInteger(requestedOffset) && requestedOffset > 0 ? requestedOffset : 0;
+        const limit = 30;
+        const page = historyStore.list(user.id, query, limit + 1, offset);
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         response.end(JSON.stringify({
-          conversations: conversations.sort((left, right) => right.updatedAt - left.updatedAt),
-          runningConversationIds: conversations.filter(conversation => {
-            const run = historyTurns.get(`${user.id}/${conversation.id}`);
-            return run && !run.ready;
-          }).map(conversation => conversation.id),
+          conversations: page.slice(0, limit),
+          nextOffset: page.length > limit ? offset + limit : null,
         }));
+        return;
+      }
+      if (request.method === 'GET' && url.pathname.startsWith('/api/conversations/')) {
+        const id = decodeURIComponent(url.pathname.slice('/api/conversations/'.length));
+        const run = historyTurns.get(`${user.id}/${id}`);
+        const conversation = run?.conversation || historyStore.get(user.id, id);
+        response.writeHead(conversation ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        response.end(JSON.stringify(conversation
+          ? { conversation, running: Boolean(run && !run.ready) }
+          : { error: '找不到这条对话' }));
         return;
       }
       if (request.method === 'GET' && url.pathname === '/api/workspace') {
@@ -1015,7 +981,9 @@ async function main() {
       else if (request.method === 'POST' && url.pathname === '/api/approval') await handleApproval(request, response, user);
       else if (request.method === 'POST' && url.pathname === '/api/uploads') await handleUpload(request, response, user);
       else if (request.method === 'GET' && url.pathname.startsWith('/api/uploads/')) await serveUpload(response, user, url.pathname.slice('/api/uploads/'.length), url.searchParams.get('preview') === '1');
-      else if (request.method === 'PUT' && url.pathname === '/api/conversations') await saveHistory(request, response, user);
+      else if (request.method === 'PATCH' && url.pathname.startsWith('/api/conversations/')) {
+        await saveReplyDetails(request, response, user, decodeURIComponent(url.pathname.slice('/api/conversations/'.length)));
+      }
       else { response.writeHead(404); response.end(); }
     } catch (error) {
       if (!response.headersSent) response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });

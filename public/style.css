@@ -190,3 +190,6 @@ button.user-attachment:hover, a.user-attachment:hover, button.file-citation:hove
 .space-quota-window progress::-webkit-progress-bar { background: #f0ebf6; }
 .space-quota-window progress::-webkit-progress-value { border-radius: 999px; background: #8a63bd; }
 .space-quota-window progress::-moz-progress-bar { border-radius: 999px; background: #8a63bd; }
+.history-more { display: block; margin: 6px auto; padding: 6px 10px; border: 1px solid #e7e0f0; border-radius: 8px; background: #fff; color: #5c4a80; font-size: 12px; }
+.history-more:hover:not(:disabled) { background: #f3eef9; }
+.history-more:disabled { opacity: .55; }

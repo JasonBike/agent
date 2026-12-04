@@ -19,6 +19,9 @@ const pendingHistory = new Map();
 let historySave = Promise.resolve(true);
 let historyLoading = false;
 let historyLoadFailed = false;
+let historyListRequest = null;
+let historyNextOffset = null;
+let historySearchTimer = null;
 const drafts = new Map();
 let runningTurn = null;
 let usageUpdatedAt = null;
@@ -235,34 +238,36 @@ async function highlightCodeBlocks(target) {
 }
 
 function queueConversationSave() {
-  if (!currentUser || !activeConversation) return;
-  activeConversation.updatedAt = Date.now();
-  conversations.sort((a, b) => b.updatedAt - a.updatedAt);
-  pendingHistory.set(activeConversation.id, activeConversation);
+  if (!activeConversation) return;
+  const reply = activeConversation.messages.at(-1);
+  const steps = reply.steps.slice(0, 50).map(step => ({ ...step, detail: step.detail.slice(0, 4000) }));
+  pendingHistory.set(activeConversation.id, {
+    revision: activeConversation.revision, activity: reply.activity, meta: reply.meta, steps,
+  });
 }
+
 function flushHistory() {
   if (!pendingHistory.size) return historySave;
-  const changes = [...pendingHistory.values()].map(conversation => [conversation, JSON.stringify(conversation)]);
+  const changes = [...pendingHistory];
   pendingHistory.clear();
   historySave = historySave.then(async () => {
-    let saved = true;
-    let notice = '';
-    for (const [conversation, snapshot] of changes) {
+    let conflict = false;
+    for (const [id, details] of changes) {
       try {
-        const body = JSON.stringify({ conversation: { ...JSON.parse(snapshot), revision: conversation.revision || 0 } });
-        const response = await fetch('/api/conversations', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body });
-        if (response.status === 409) notice = '对话在其他页面更新，当前内容未保存';
-        if (!response.ok) throw new Error('无法保存对话');
-        conversation.revision = (await response.json()).revision;
+        const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(details),
+        });
+        if (response.status === 409) { conflict = true; continue; }
+        if (!response.ok) throw new Error('无法同步回复详情');
+        const { revision } = await response.json();
+        if (activeConversation?.id === id) activeConversation.revision = revision;
       } catch {
-        pendingHistory.set(conversation.id, conversation);
-        saved = false;
+        pendingHistory.set(id, details);
       }
     }
-    const status = $('#history-save-status');
-    status.hidden = saved;
-    status.textContent = notice || '对话未保存 · 重试';
-    return saved;
+    $('#history-save-status').hidden = !pendingHistory.size;
+    if (conflict) showHistoryMessage('对话已更新，重新打开可查看最新内容。');
+    return !pendingHistory.size;
   });
   return historySave;
 }
@@ -270,41 +275,57 @@ $('#history-save-status').addEventListener('click', () => void flushHistory());
 function rememberSelection() {
   localStorage.setItem(userStorageKey('activeConversationId'), activeConversationId || '');
 }
-async function loadConversationHistory() {
-  historyLoading = true;
+function showHistoryMessage(message) {
+  $('#hint').textContent = message;
+  $('#hint').classList.add('error');
+}
+
+async function loadHistoryPage({ more = false } = {}) {
+  if (!currentUser || (more && historyNextOffset === null)) return;
+  historyListRequest?.abort();
+  const request = new AbortController();
+  historyListRequest = request;
   historyLoadFailed = false;
-  setBusy(busy);
   renderHistory();
+  const query = new URLSearchParams({ q: $('#history-search').value.trim(), offset: more ? String(historyNextOffset) : '0' });
   try {
-    const response = await fetch('/api/conversations');
+    const response = await fetch(`/api/conversations?${query}`, { cache: 'no-store', signal: request.signal });
+    if (!response.ok) throw new Error('无法读取历史对话');
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || '无法读取历史对话');
-    conversations = Array.isArray(result.conversations) ? result.conversations : [];
-    runningConversationIds = new Set(result.runningConversationIds || []);
-  } catch (error) {
-    historyLoadFailed = true;
-    $('#hint').textContent = '暂时无法加载历史对话，请刷新页面重试。';
-    $('#hint').classList.add('error');
+    if (request.signal.aborted) return;
+    const page = Array.isArray(result.conversations) ? result.conversations : [];
+    conversations = more
+      ? [...new Map([...conversations, ...page].map(item => [item.id, item])).values()]
+      : page;
+    historyNextOffset = result.nextOffset ?? null;
+  } catch {
+    if (!request.signal.aborted) {
+      historyLoadFailed = true;
+      if (!more) { conversations = []; historyNextOffset = null; }
+    }
+  } finally {
+    if (historyListRequest === request) {
+      historyListRequest = null;
+      renderHistory();
+    }
   }
-  historyLoading = false;
-  setBusy(busy);
-  activeConversation = conversations.find((conversation) => conversation.id === activeConversationId)
-    || (activeConversationId === null ? conversations[0] : null) || null;
-  activeConversationId = activeConversation?.id || null;
-  codexSessionId = activeConversation?.threadId || null;
-  renderHistory();
-  const view = renderTranscript(activeConversation);
-  $('#chat-title').textContent = activeConversation?.title || '新对话';
-  if (view) void reconnectReply(view);
+}
+
+async function loadConversationHistory() {
+  const selectedId = workspaceView.hidden ? activeConversationId : null;
+  if (selectedId) {
+    await Promise.all([loadHistoryPage(), openConversation(selectedId, { focus: false })]);
+    return;
+  }
+  await loadHistoryPage();
+  if (!workspaceView.hidden || !currentUser || busy) return;
+  const id = activeConversationId ?? conversations[0]?.id;
+  if (id) await openConversation(id, { focus: false });
 }
 function renderHistory() {
   const history = $('#history'); history.replaceChildren();
   const query = $('#history-search').value.trim().toLocaleLowerCase();
-  const visible = query ? conversations.filter(conversation =>
-    conversation.title.toLocaleLowerCase().includes(query) ||
-    conversation.messages.some(message => message.text?.toLocaleLowerCase().includes(query))
-  ) : conversations;
-  for (const conversation of visible) {
+  for (const conversation of conversations) {
     const button = document.createElement('button');
     button.className = `history-item${conversation.id === activeConversationId ? ' selected' : ''}`;
     const title = document.createElement('span');
@@ -318,27 +339,61 @@ function renderHistory() {
     button.onclick = () => openConversation(conversation.id);
     history.append(button);
   }
-  if (!visible.length) {
+  if (!conversations.length) {
     const empty = document.createElement('p');
     empty.className = 'history-empty';
-    empty.textContent = historyLoading ? '正在加载对话…' : historyLoadFailed ? '暂时无法加载对话' : query ? '没有找到匹配的对话' : '还没有对话';
+    empty.textContent = historyListRequest || historyLoading ? '正在加载对话…' : historyLoadFailed ? '暂时无法加载对话' : query ? '没有找到匹配的对话' : '还没有对话';
     history.append(empty);
   }
+  if (historyNextOffset !== null) {
+    const next = document.createElement('button');
+    next.type = 'button';
+    next.className = 'history-more';
+    next.disabled = Boolean(historyListRequest);
+    next.textContent = historyListRequest ? '加载中…' : '加载更多';
+    next.addEventListener('click', () => void loadHistoryPage({ more: true }));
+    history.append(next);
+  }
 }
-function openConversation(id) {
-  if (busy || uploadingCount || historyLoading) return;
-  if (!workspaceView.hidden) showWorkspacePage(false);
+async function openConversation(id, { focus = true } = {}) {
+  if (busy || uploadingCount || historyLoading || !currentUser) return;
+  historyLoading = true;
+  setBusy(busy);
+  let result;
+  try {
+    const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`, { cache: 'no-store' });
+    if (response.status === 404 && !focus && id === activeConversationId) {
+      activeConversation = null;
+      activeConversationId = null;
+      codexSessionId = null;
+      rememberSelection();
+      renderTranscript(null);
+      $('#chat-title').textContent = '新对话';
+      renderHistory();
+      return;
+    }
+    if (!response.ok) throw new Error('暂时无法打开这条对话，请重试。');
+    result = await response.json();
+  } catch (error) {
+    showHistoryMessage(error.message);
+    return;
+  } finally {
+    historyLoading = false;
+    setBusy(busy);
+  }
   if (id !== activeConversationId) saveDraft();
-  activeConversationId = id;
-  activeConversation = conversations.find((conversation) => conversation.id === id) || null;
-  codexSessionId = activeConversation?.threadId || null;
+  activeConversation = result.conversation;
+  activeConversationId = activeConversation.id;
+  runningConversationIds = new Set(result.running ? [id] : []);
+  codexSessionId = activeConversation.threadId || null;
   rememberSelection();
+  if (!workspaceView.hidden) showWorkspacePage(false);
   renderHistory();
   const view = renderTranscript(activeConversation);
   restoreDraft();
-  $('#chat-title').textContent = activeConversation?.title || '新对话';
+  $('#chat-title').textContent = activeConversation.title;
   $('#sidebar').classList.remove('open');
-  input.focus();
+  if (focus) input.focus();
   if (view) void reconnectReply(view);
 }
 function renderTranscript(conversation) {
@@ -597,6 +652,9 @@ $('#logout').addEventListener('click', async () => {
   stopUsagePolling();
   currentUser = null; conversations = []; activeConversation = null; activeConversationId = null; codexSessionId = null;
   runningConversationIds.clear();
+  historyListRequest?.abort();
+  clearTimeout(historySearchTimer);
+  historyNextOffset = null;
   workspaceRequest?.abort();
   workspaceStats = null;
   drafts.clear();
@@ -967,6 +1025,8 @@ async function readCodexStream(view, response) {
         if (activeConversation && activeConversation.threadId === payload.threadId && payload.name) {
           activeConversation.title = payload.name.slice(0, 120);
           $('#chat-title').textContent = activeConversation.title;
+          const entry = conversations.find(item => item.id === activeConversation.id);
+          if (entry) entry.title = activeConversation.title;
           renderHistory();
         }
         continue;
@@ -1060,7 +1120,10 @@ async function send(text) {
   if (!activeConversation) {
     activeConversation = { id: createConversationId(), threadId: codexSessionId, title: text.slice(0, 64), createdAt: Date.now(), messages: [] };
     activeConversationId = activeConversation.id;
-    conversations.unshift(activeConversation);
+    if (!$('#history-search').value.trim()) {
+      const { id, title, createdAt } = activeConversation;
+      conversations.unshift({ id, title, createdAt });
+    }
   } else if (!activeConversation.messages.length) activeConversation.title = text.slice(0, 64);
   rememberSelection();
   $('#chat-title').textContent = activeConversation.title;
@@ -1120,6 +1183,7 @@ async function followReply(view, openConnection) {
     if (!workspaceView.hidden) void loadWorkspaceSummary();
   }
   if (refreshHistory) await loadConversationHistory();
+  else if (view.savedRevision !== undefined) void loadHistoryPage();
 }
 form.addEventListener('submit', event => { event.preventDefault(); send(input.value); });
 input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); } });
@@ -1191,6 +1255,7 @@ function showWorkspacePage(visible, { updateHistory = true, focus = false } = {}
   } else {
     workspaceRequest?.abort();
     if (focus) input.focus();
+    if (!activeConversation && activeConversationId) void openConversation(activeConversationId, { focus });
   }
 }
 
@@ -1329,7 +1394,12 @@ $('#workspace-effort').addEventListener('change', event => {
   select.dispatchEvent(new Event('change'));
 });
 $('#workspace-usage').addEventListener('click', () => void loadUsageStatus(true));
-$('#history-search').addEventListener('input', renderHistory);
+$('#history-search').addEventListener('input', () => {
+  historyListRequest?.abort();
+  historyNextOffset = null;
+  clearTimeout(historySearchTimer);
+  historySearchTimer = setTimeout(() => void loadHistoryPage(), 200);
+});
 $('#welcome-history').addEventListener('click', () => {
   $('#sidebar').classList.add('open');
   $('#history-search').focus();
