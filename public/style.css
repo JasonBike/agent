@@ -77,6 +77,7 @@
 button.user-attachment, a.user-attachment, button.file-citation, .answer a.file-citation { cursor: pointer; text-decoration: none; text-align: left; }
 button.user-attachment:hover, a.user-attachment:hover, button.file-citation:hover, .answer a.file-citation:hover { border-color: #bfb0dd; background: #faf6ff; }
 .workspace-link:focus-visible, .dialog-close:focus-visible, .history-item:focus-visible, .history-search:focus-visible, .workspace-content select:focus-visible { outline: 2px solid #8068bd; outline-offset: 2px; }
+.answer.answer-plain { white-space: pre-wrap; }
 @media (max-width: 760px) {
   .topbar { gap: 8px; }
   .top-left { gap: 4px; }

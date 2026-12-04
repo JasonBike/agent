@@ -46,8 +46,15 @@ if (window.markdownit && window.texmath && window.katex) {
 function renderMarkdown(target, text) {
   clearTimeout(target.highlightTimer);
   target.highlightController?.abort();
-  if (!markdownRenderer) { target.textContent = text; return; }
-  target.innerHTML = markdownRenderer.render(text);
+  try {
+    if (!markdownRenderer) throw new Error('Markdown unavailable');
+    target.innerHTML = markdownRenderer.render(text);
+    target.classList.remove('answer-plain');
+  } catch {
+    target.classList.add('answer-plain');
+    target.textContent = text;
+    return;
+  }
   decorateFileCitations(target);
   decorateCodeBlocks(target);
   target.highlightTimer = setTimeout(() => highlightCodeBlocks(target), 180);
@@ -680,12 +687,101 @@ function finish(view, label = '已完成') {
   if (view.record) view.record.meta = view.meta.textContent;
   persistConversations(); keepBottom();
 }
+
+function createReplyPlayback(target) {
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  let text = '';
+  let segments;
+  let visible = 0;
+  let painted = '';
+  let frame = null;
+  let previousTime = null;
+  let credit = 0;
+  const baseSpeed = 34;
+  let speed = baseSpeed;
+  let onDrained;
+
+  function paint() {
+    const prefix = text.slice(0, visible);
+    if (prefix === painted) return;
+    const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 72;
+    renderMarkdown(target, prefix);
+    painted = prefix;
+    if (follow) scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'instant' });
+  }
+
+  function settle() {
+    previousTime = null;
+    credit = 0;
+    speed = baseSpeed;
+    onDrained?.();
+    onDrained = undefined;
+  }
+
+  function showRemaining() {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    visible = text.length;
+    paint();
+    settle();
+  }
+
+  function tick(time) {
+    frame = null;
+    if (reducedMotion.matches || document.hidden) {
+      showRemaining();
+      return;
+    }
+    const elapsed = previousTime === null ? 16 : Math.min(time - previousTime, 32);
+    previousTime = time;
+    const targetSpeed = Math.min(118, baseSpeed + (text.length - visible) * 0.35);
+    speed += (targetSpeed - speed) * (1 - Math.exp(-elapsed / 145));
+    // Limit each frame so slow frames and large network chunks never cause a jump.
+    credit = Math.min(2, credit + speed * elapsed / 1000);
+
+    while (credit >= 1 && visible < text.length) {
+      const segment = segments?.containing(visible);
+      visible = segment
+        ? segment.index + segment.segment.length
+        : visible + (text.codePointAt(visible) > 0xffff ? 2 : 1);
+      credit--;
+    }
+    paint();
+    if (visible < text.length) frame = requestAnimationFrame(tick);
+    else settle();
+  }
+
+  function onVisibilityChange() {
+    if (document.hidden && frame !== null) showRemaining();
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  return {
+    update(nextText) {
+      if (nextText === text) return;
+      text = nextText;
+      segments = segmenter?.segment(text);
+      visible = Math.min(visible, text.length);
+      if (reducedMotion.matches || document.hidden) showRemaining();
+      else if (frame === null) frame = requestAnimationFrame(tick);
+    },
+    drain() {
+      return frame === null ? Promise.resolve() : new Promise(resolve => { onDrained = resolve; });
+    },
+    dispose() {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = null;
+      settle();
+    },
+  };
+}
+
 function renderMessageParts(view) {
   const text = [...view.messageParts.values()].filter(Boolean).join('\n\n');
-  if (view.renderFrame) cancelAnimationFrame(view.renderFrame);
-  view.renderFrame = requestAnimationFrame(() => { view.renderFrame = null; renderMarkdown(view.answer, text); });
+  view.playback.update(text);
   if (view.record) view.record.text = text;
-  persistConversations(); keepBottom();
+  persistConversations();
 }
 function eventDetail(item) {
   const typeMap = { agentMessage: 'agent_message', commandExecution: 'command_execution', fileChange: 'file_change', mcpToolCall: 'mcp_tool_call', webSearch: 'web_search', todoList: 'todo_list', imageGeneration: 'image_generation' };
@@ -829,14 +925,13 @@ async function runCodex(view, prompt, attachments) {
   }
   if (!doneReceived) throw new Error('连接提前中断，请重试');
   if (view.record) view.record.status = interrupted ? 'interrupted' : 'completed';
-  if (!interrupted) finish(view);
-  if (!interrupted && !view.steps.size) view.activity.remove();
-  if (view.renderFrame) { cancelAnimationFrame(view.renderFrame); view.renderFrame = null; }
-  if (view.record.text) renderMarkdown(view.answer, view.record.text);
+  if (view.record.text) await view.playback.drain();
   else {
     view.record.text = interrupted ? '已停止生成。' : '这次没有生成文字内容。';
     renderMarkdown(view.answer, view.record.text);
   }
+  if (!interrupted) finish(view);
+  if (!interrupted && !view.steps.size) view.activity.remove();
 }
 async function send(text) {
   text = text.trim();
@@ -857,11 +952,11 @@ async function send(text) {
   const record = { role: 'assistant', text: '', activity: '正在准备', steps: [], meta: '', status: 'running', attachments: [] };
   activeConversation.messages.push(record); persistConversations(); renderHistory();
   const view = assistantMessage(record);
+  view.playback = createReplyPlayback(view.answer);
   controller = new AbortController(); setBusy(true); keepBottom();
   try { await runCodex(view, text, attachments); }
   catch (error) {
-    if (view.renderFrame) { cancelAnimationFrame(view.renderFrame); view.renderFrame = null; }
-    renderMarkdown(view.answer, record.text);
+    await view.playback.drain();
     finish(view, error.name === 'AbortError' ? '已停止' : '暂时没有完成');
     record.status = error.name === 'AbortError' ? 'interrupted' : 'error';
     if (error.name !== 'AbortError') {
@@ -874,6 +969,7 @@ async function send(text) {
     else if (!view.answer.textContent) { record.text = '已停止当前任务。'; renderMarkdown(view.answer, record.text); }
     persistConversations();
   } finally {
+    view.playback.dispose();
     controller?.abort();
     controller = null;
     runningTurn = null;
