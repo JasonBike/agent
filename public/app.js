@@ -1067,7 +1067,11 @@ async function readCodexStream(view, response) {
         setActivity(view, '正在思考');
       }
       if (event.type === 'turn.interrupted') { interrupted = true; runningTurn = null; setBusy(true); finish(view, '已停止'); continue; }
-      if (event.type === 'turn.completed') { runningTurn = null; setBusy(true); }
+      if (event.type === 'turn.completed') {
+        runningTurn = null;
+        setBusy(true);
+        setActivity(view, '正在保存回复', false);
+      }
       if (event.type === 'turn.failed' || event.type === 'error') {
         streamError = new Error(event.error?.message || event.message || '请求暂时没有完成。');
         continue;

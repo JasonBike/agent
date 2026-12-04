@@ -70,9 +70,12 @@ export async function openHistoryStore(dataDirectory) {
   await (await open(filename, 'a', 0o600)).close();
   const db = new DatabaseSync(filename);
   db.exec(schema);
+  // Normal writes retry in the application queue so a long lock cannot
+  // keep the Node event loop blocked for the entire SQLite wait.
+  db.exec('PRAGMA busy_timeout = 100');
 
   const find = db.prepare('SELECT owner, id, thread, title, created, updated, revision, messages FROM conversations WHERE owner = ? AND id = ?');
-  const findStats = db.prepare('SELECT row_id, stats FROM conversations WHERE owner = ? AND id = ?');
+  const findStats = db.prepare('SELECT row_id, revision, stats FROM conversations WHERE owner = ? AND id = ?');
   const insert = db.prepare('INSERT INTO conversations (owner, id, thread, title, created, updated, revision, messages, stats) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const update = db.prepare('UPDATE conversations SET thread=?, title=?, created=?, updated=?, revision=?, messages=?, stats=? WHERE row_id=?');
   const searchDelete = db.prepare('DELETE FROM search_index WHERE rowid = ?');
@@ -121,10 +124,11 @@ export async function openHistoryStore(dataDirectory) {
     }
   }
 
-  function writeConversation(conversation, indexText = true) {
+  function writeConversation(conversation, indexText, recover) {
     const { id, threadId, title, createdAt, updatedAt, revision, messages } = conversation;
     const owner = conversation.ownerId || '';
     const previous = findStats.get(owner, id);
+    if (recover && previous && previous.revision >= revision) return;
     const stats = contributions(messages);
     updateContributions(owner, previous ? JSON.parse(previous.stats) : null, stats);
     const body = JSON.stringify(messages);
@@ -161,8 +165,8 @@ export async function openHistoryStore(dataDirectory) {
     WHERE c.owner=? AND instr(s.content,?)>0 ORDER BY c.updated DESC, c.id DESC LIMIT ? OFFSET ?`);
 
   return {
-    save(conversations, { indexText = true } = {}) {
-      transaction(() => { for (const conversation of conversations) writeConversation(conversation, indexText); });
+    save(conversations, { indexText = true, recover = false } = {}) {
+      transaction(() => { for (const conversation of conversations) writeConversation(conversation, indexText, recover); });
     },
     get(ownerId, id) {
       const row = find.get(ownerId, id);

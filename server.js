@@ -9,6 +9,7 @@ import readline from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import hljs from 'highlight.js';
 import { openHistoryStore } from './history-store.js';
+import { openHistoryWriter } from './history-writer.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4173);
@@ -53,6 +54,7 @@ let rateLimitsRequest = null;
 let appServer;
 let rpcSequence = 0;
 let historyStore;
+let historyWriter;
 let authState = { users: [], sessions: [] };
 let authWrite = Promise.resolve();
 let requiredRegistrationCode = process.env.CODEX_REGISTRATION_CODE || '';
@@ -129,11 +131,17 @@ function recordReplyText(run, itemId, text, append) {
 }
 
 function scheduleHistoryCheckpoint(run) {
-  if (!run.checkpoint) {
+  if (!run.saved && !run.checkpoint && !run.checkpointWriting) {
     run.checkpoint = setTimeout(() => {
       run.checkpoint = null;
-      try { historyStore.save([run.conversation], { indexText: false }); }
-      catch (error) { console.error('Could not save reply in progress:', error.message); }
+      run.checkpointWriting = true;
+      void historyWriter.enqueue(() => {
+        if (!run.saved) historyStore.save([run.conversation], { indexText: false });
+      }).catch(error => {
+        console.error('Could not save reply in progress:', error.message);
+      }).finally(() => {
+        run.checkpointWriting = false;
+      });
     }, 350);
   }
 }
@@ -175,8 +183,7 @@ function finishHistoryTurn(run, status, error) {
   run.reply.meta = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   run.conversation.updatedAt = Date.now();
   run.conversation.revision++;
-  run.saved = Promise.resolve().then(() => {
-    historyStore.save([run.conversation]);
+  run.saved = historyWriter.saveFinal(run.conversation).then(() => {
     run.ready = true;
   });
   return run.saved;
@@ -519,27 +526,33 @@ function cleanConversation(value) {
 
 async function saveReplyDetails(request, response, user, id) {
   const { revision, activity, meta, steps } = await readJson(request, 1_000_000);
-  const conversation = historyStore.get(user.id, id);
-  const run = historyTurns.get(`${user.id}/${id}`);
-  const reply = conversation?.messages.at(-1);
-  if (!reply || reply.role !== 'assistant' || conversation.revision !== revision || (run && !run.ready)) {
+  const [details] = cleanConversation({ id, title: '', messages: [{ activity, meta, steps }] }).messages;
+  const savedRevision = await historyWriter.enqueue(() => {
+    const conversation = historyStore.get(user.id, id);
+    const run = historyTurns.get(`${user.id}/${id}`);
+    const reply = conversation?.messages.at(-1);
+    if (!reply || reply.role !== 'assistant' || conversation.revision !== revision || (run && !run.ready)) return null;
+    Object.assign(reply, { activity: details.activity, meta: details.meta, steps: details.steps });
+    conversation.revision++;
+    historyStore.save([conversation], { indexText: false });
+    return conversation.revision;
+  });
+  if (savedRevision === null) {
     response.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
     response.end(JSON.stringify({ error: '这条对话已在其他页面更新' }));
     return;
   }
-  const [details] = cleanConversation({ id, title: '', messages: [{ activity, meta, steps }] }).messages;
-  Object.assign(reply, { activity: details.activity, meta: details.meta, steps: details.steps });
-  conversation.revision++;
-  historyStore.save([conversation], { indexText: false });
   response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-  response.end(JSON.stringify({ revision: conversation.revision }));
+  response.end(JSON.stringify({ revision: savedRevision }));
 }
 
 function beginHistoryTurn(user, id, revision, threadId, prompt, attachments) {
   if (typeof id !== 'string' || !id || id.length > 100) throw new Error('无效的对话 ID');
   const key = `${user.id}/${id}`;
   let conversation = historyStore.get(user.id, id);
-  if (historyTurns.has(key)) throw new Error('这条对话仍在处理中，请稍后重试');
+  if (historyTurns.has(key) || historyWriter.hasPending({ ownerId: user.id, id })) {
+    throw new Error('这条对话仍在处理中或等待保存，请稍后重试');
+  }
   if ((conversation?.revision ?? 0) !== revision || (conversation?.threadId ?? null) !== (threadId ?? null)) {
     throw new Error('这条对话已更新，请刷新页面后再发送');
   }
@@ -678,7 +691,7 @@ async function handleChat(request, response, user) {
   let failure;
   try {
     if (run) {
-      historyStore.save([run.conversation]);
+      await historyWriter.enqueue(() => historyStore.save([run.conversation]));
       if (!response.destroyed) {
         openReplyStream(response);
         attachReplyStream(run, response);
@@ -720,7 +733,7 @@ async function handleChat(request, response, user) {
     const threadId = session.threadId;
     if (run) {
       run.conversation.threadId = threadId;
-      historyStore.save([run.conversation], { indexText: false });
+      await historyWriter.enqueue(() => historyStore.save([run.conversation], { indexText: false }));
     }
     if (!run) {
       if (!streams.has(threadId)) streams.set(threadId, new Set());
@@ -886,6 +899,7 @@ async function serveUpload(response, user, file, preview) {
 async function main() {
   await loadAuthState();
   historyStore = await openHistoryStore(dataDirectory);
+  historyWriter = await openHistoryWriter(dataDirectory, historyStore);
   await startAppServer();
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, `http://127.0.0.1:${port}`);
