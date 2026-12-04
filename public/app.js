@@ -1274,6 +1274,8 @@ function renderWorkspaceSummary(summary, notice = '') {
   writeValue('space-cached-tokens', summary?.usage.cachedInputTokens);
   writeValue('space-output-tokens', summary?.usage.outputTokens);
   writeValue('space-reasoning-tokens', summary?.usage.reasoningOutputTokens);
+  writeValue('space-chart-input-total', summary?.usage.inputTokens);
+  writeValue('space-chart-output-total', summary?.usage.outputTokens);
   const composition = $('#space-breakdown-bar');
   const usageSum = (summary?.usage.inputTokens || 0) + (summary?.usage.outputTokens || 0);
   composition.hidden = !measured || !usageSum;
@@ -1286,6 +1288,7 @@ function renderWorkspaceSummary(summary, notice = '') {
   const empty = $('#space-chart-empty');
   chart.replaceChildren();
   chart.hidden = !measured;
+  $('#space-chart-key').hidden = !measured;
   detail.hidden = !measured;
   empty.hidden = measured;
   $('#space-export').disabled = !measured;
@@ -1294,20 +1297,24 @@ function renderWorkspaceSummary(summary, notice = '') {
     return;
   }
 
-  const largestDay = Math.max(1, ...summary.daily.map(day => day.totalTokens));
+  const largestDay = Math.max(1, ...summary.daily.map(day => day.inputTokens + day.outputTokens));
   let selected;
   for (const day of summary.daily) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'space-chart-day';
     const date = day.date.slice(5).replace('-', '/');
-    const usage = day.measuredTurns ? `${formatCount.format(day.totalTokens)} token · ${day.measuredTurns} 轮` : '无记录';
+    const usage = day.measuredTurns
+      ? `上行 ${formatCount.format(day.inputTokens)} · 下行 ${formatCount.format(day.outputTokens)} token · ${day.measuredTurns} 轮`
+      : '无记录';
     const label = `${date} · ${usage}`;
     button.setAttribute('aria-label', label);
     button.title = label;
     const bar = document.createElement('span');
     bar.className = 'space-chart-bar';
-    bar.style.setProperty('--bar-height', `${day.measuredTurns ? Math.max(3, (day.totalTokens / largestDay) * 100) : 0}%`);
+    const volume = day.inputTokens + day.outputTokens;
+    bar.style.height = `${volume > 0 ? Math.max(3, volume / largestDay * 100) : 0}%`;
+    bar.style.setProperty('--input-share', `${volume > 0 ? day.inputTokens / volume * 100 : 0}%`);
     const caption = document.createElement('small');
     caption.textContent = date;
     button.append(bar, caption);
@@ -1353,7 +1360,7 @@ async function loadWorkspaceSummary() {
 
 function exportWorkspaceUsage() {
   if (!workspaceStats?.measuredTurns) return;
-  const lines = ['日期,总Token,输入Token,缓存输入Token,输出Token,推理输出Token,已记录轮数'];
+  const lines = ['日期,总Token,上行Token（输入）,其中缓存输入Token,下行Token（输出）,其中推理输出Token,已记录轮数'];
   for (const day of workspaceStats.daily) {
     if (!day.measuredTurns) continue;
     lines.push([day.date, day.totalTokens, day.inputTokens, day.cachedInputTokens, day.outputTokens, day.reasoningOutputTokens, day.measuredTurns].join(','));

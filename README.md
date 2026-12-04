@@ -19,7 +19,7 @@ The Node server starts the official codex app-server over stdio and speaks its J
 
 Conversation transcripts, usage summaries, and search indexes are saved in `.data/history.sqlite`. The sidebar loads titles in pages and requests the transcript when a conversation is opened. The workspace fetches stored counts and token buckets for the selected period. Keep the full `.data` directory on persistent storage. Stop the service before making a filesystem backup of that directory.
 
-Node serializes SQLite writes and retries temporary database locks. Completed replies are first recorded under `.data/pending-replies/`. The service acknowledges completion after the SQLite commit. Pending files are replayed on startup if the previous process exited before that commit.
+Node serializes SQLite writes and retries temporary database locks. Normally replies go straight to SQLite. If a completed reply has to wait for a locked database or its write fails, the service records it under `.data/pending-replies/` for recovery. The service acknowledges completion after the SQLite commit. Pending files are replayed on startup if the previous process exited before that commit.
 
 The browser stores the active conversation ID and model preferences. The model picker is populated from the app-server model/list endpoint. Codex threads are saved under the current OS user's Codex home, so the app-server process must run as the same OS user that owns the Codex login and session files. Back up both `.data` and the Codex home directory if you need to move the full history to another machine.
 

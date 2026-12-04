@@ -135,8 +135,13 @@ button.user-attachment:hover, a.user-attachment:hover, button.file-citation:hove
 }
 .space-chart-day { position: relative; display: flex; justify-content: center; align-items: flex-end; min-width: 0; padding: 10px 1px 21px; border: 0; border-radius: 7px; background: transparent; }
 .space-chart-day:hover, .space-chart-day.selected { background: #efe8f8; }
-.space-chart-bar { display: block; width: 76%; height: var(--bar-height, 0%); max-width: 40px; border-radius: 6px 6px 2px 2px; background: linear-gradient(#a687cf, #8360b5); }
-.space-chart-day.selected .space-chart-bar { background: #6e479b; }
+.space-chart-key { display: flex; flex-wrap: wrap; gap: 14px; margin: 0 0 8px; color: var(--space-muted); font-size: 12px; }
+.space-chart-key strong { color: var(--space-ink); font-variant-numeric: tabular-nums; }
+.space-chart-bar {
+  display: block; width: 76%; max-width: 40px; border-radius: 6px 6px 2px 2px;
+  background: linear-gradient(to top, #8a63bd 0 var(--input-share), #4e8a76 var(--input-share) 100%);
+}
+.space-chart-day.selected .space-chart-bar { filter: saturate(1.2) brightness(.88); }
 .space-chart-day small { position: absolute; bottom: 4px; color: #6a6078; font-size: 10px; white-space: nowrap; }
 .space-chart.dense { gap: 1px; }
 .space-chart.dense .space-chart-day small { display: none; }

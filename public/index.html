@@ -78,7 +78,11 @@
             </header>
             <div class="space-usage-intro"><strong id="space-total-tokens">—</strong><p id="space-coverage" role="status">正在读取用量…</p></div>
             <div class="space-chart-empty" id="space-chart-empty" hidden></div>
-            <div class="space-chart" id="space-chart" aria-label="每日 Token 用量" hidden></div>
+            <div class="space-chart-key" id="space-chart-key" hidden>
+              <span><i class="metric-dot metric-input" aria-hidden="true"></i>上行（输入） <strong id="space-chart-input-total"></strong></span>
+              <span><i class="metric-dot metric-output" aria-hidden="true"></i>下行（输出） <strong id="space-chart-output-total"></strong></span>
+            </div>
+            <div class="space-chart" id="space-chart" aria-label="每日上行和下行 Token 用量" hidden></div>
             <p class="space-chart-detail" id="space-chart-detail" aria-live="polite" hidden></p>
             <footer class="space-usage-footer">
               <span>按浏览器所在时区统计</span>
@@ -90,9 +94,9 @@
             <header class="space-card-head"><h2 id="space-breakdown-title">用量构成</h2></header>
             <div class="space-breakdown-bar" id="space-breakdown-bar" aria-hidden="true" hidden><span></span></div>
             <dl>
-              <div><dt><span class="metric-dot metric-input"></span>输入</dt><dd id="space-input-tokens">—</dd></div>
+              <div><dt><span class="metric-dot metric-input"></span>上行（输入）</dt><dd id="space-input-tokens">—</dd></div>
               <div class="space-submetric"><dt>其中缓存输入</dt><dd id="space-cached-tokens">—</dd></div>
-              <div><dt><span class="metric-dot metric-output"></span>输出</dt><dd id="space-output-tokens">—</dd></div>
+              <div><dt><span class="metric-dot metric-output"></span>下行（输出）</dt><dd id="space-output-tokens">—</dd></div>
               <div class="space-submetric"><dt>其中推理输出</dt><dd id="space-reasoning-tokens">—</dd></div>
             </dl>
           </section>

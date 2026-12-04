@@ -8,12 +8,13 @@ function isLockError(error) {
   return code === 5 || code === 6 || error.code === 'SQLITE_BUSY' || error.code === 'SQLITE_LOCKED';
 }
 
-async function writeWithRetry(work) {
+async function writeWithRetry(work, onLocked) {
   let backoff = 80;
   while (true) {
     try { return work(); }
     catch (error) {
       if (!isLockError(error)) throw error;
+      onLocked();
       await delay(backoff);
       backoff = Math.min(backoff * 2, 1500);
     }
@@ -24,10 +25,19 @@ export async function openHistoryWriter(dataDirectory, store) {
   const directory = path.join(dataDirectory, 'pending-replies');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   let tail = Promise.resolve();
+  let waitingForLock = false;
+  const pendingFinalWrites = new Set();
   const blocked = new Set();
 
+  function markLocked() {
+    waitingForLock = true;
+    for (const stage of pendingFinalWrites) stage();
+  }
+
   function enqueue(work) {
-    const job = tail.then(() => writeWithRetry(work));
+    const job = tail.then(() => writeWithRetry(work, markLocked)).finally(() => {
+      waitingForLock = false;
+    });
     tail = job.catch(() => {});
     return job;
   }
@@ -58,13 +68,34 @@ export async function openHistoryWriter(dataDirectory, store) {
     const key = keyFor(conversation);
     const file = path.join(directory, `${key}.json`);
     const temp = `${file}.${process.pid}.tmp`;
-    // Stage the final result independently of the SQLite queue.
-    await writeFile(temp, JSON.stringify(conversation), { mode: 0o600, flush: true });
-    await rename(temp, file);
-    blocked.add(key);
-    await enqueue(() => store.save([conversation]));
-    blocked.delete(key);
-    await removePending(file);
+    let staged;
+    const stageOnFailure = () => {
+      if (staged) return;
+      staged = (async () => {
+        await writeFile(temp, JSON.stringify(conversation), { mode: 0o600, flush: true });
+        await rename(temp, file);
+        blocked.add(key);
+        return true;
+      })().catch(error => {
+        console.error('Could not record reply for recovery:', error.message);
+        return false;
+      });
+    };
+    pendingFinalWrites.add(stageOnFailure);
+    if (waitingForLock) stageOnFailure();
+    try {
+      await enqueue(() => store.save([conversation]));
+    } catch (error) {
+      stageOnFailure();
+      await staged;
+      throw error;
+    } finally {
+      pendingFinalWrites.delete(stageOnFailure);
+    }
+    if (await staged) {
+      blocked.delete(key);
+      await removePending(file);
+    }
   }
 
   return { enqueue, saveFinal, hasPending: (conversation) => blocked.has(keyFor(conversation)) };
