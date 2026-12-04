@@ -3,6 +3,8 @@ const messages = $('#messages');
 const input = $('#input');
 const form = $('#form');
 const scroll = $('#chat-scroll');
+const workspaceDialog = $('#workspace-dialog');
+const attachmentDialog = $('#attachment-dialog');
 let controller = null;
 let busy = false;
 let availableModels = [];
@@ -13,6 +15,13 @@ let activeConversationId = null;
 let activeConversation = null;
 let codexSessionId = null;
 let historySaveTimer = null;
+const pendingHistory = new Map();
+let historySave = Promise.resolve(true);
+let historyLoading = false;
+let historyLoadFailed = false;
+const drafts = new Map();
+let runningTurn = null;
+let usageUpdatedAt = null;
 let selectedAttachments = [];
 let uploadingCount = 0;
 let usageRefreshTimer = null;
@@ -85,13 +94,45 @@ function makeFileCitation(filePath, purpose) {
     : storedName || '附件';
   const fileName = uploadedFile?.name || fallbackName;
   const label = purpose === 'source' ? '参考文件' : purpose === 'generated' ? '生成文件' : '文件引用';
-  const chip = document.createElement('span'); chip.className = 'file-citation';
+  const chip = uploadedFile ? attachmentControl(uploadedFile) : document.createElement('span');
+  chip.className = 'file-citation';
   const icon = document.createElement('span'); icon.className = 'file-citation-icon'; icon.textContent = '▤';
   const copy = document.createElement('span'); copy.className = 'file-citation-copy';
   const kind = document.createElement('small'); kind.textContent = label;
   const name = document.createElement('strong'); name.textContent = fileName;
   copy.append(kind, name); chip.append(icon, copy);
   return chip;
+}
+
+function attachmentControl(attachment) {
+  const extension = attachment.extension?.toLowerCase() || '';
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(attachment.id || '') || !/^\.[a-z0-9]{1,10}$/.test(extension)) {
+    return document.createElement('span');
+  }
+  const url = `/api/uploads/${attachment.id}${extension}`;
+  if (!/^\.(png|jpe?g|gif|webp)$/.test(extension)) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = attachment.name;
+    link.title = '下载附件';
+    return link;
+  }
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.title = '预览图片';
+  button.addEventListener('click', () => {
+    const image = $('#attachment-image');
+    image.alt = attachment.name;
+    image.hidden = false;
+    $('#attachment-preview-error').hidden = true;
+    $('#attachment-title').textContent = attachment.name;
+    const download = $('#attachment-download');
+    download.href = url;
+    download.download = attachment.name;
+    image.src = `${url}?preview=1`;
+    attachmentDialog.showModal();
+  });
+  return button;
 }
 
 function decorateCodeBlocks(target) {
@@ -112,7 +153,9 @@ function decorateCodeBlocks(target) {
         setTimeout(() => { copy.textContent = '复制代码'; }, 1300);
       } catch { copy.textContent = '复制失败'; }
     });
-    head.append(label, copy); card.append(head, pre); pre.replaceWith(card);
+    head.append(label, copy);
+    pre.replaceWith(card);
+    card.append(head, pre);
   }
 }
 
@@ -143,56 +186,109 @@ async function highlightCodeBlocks(target) {
 }
 
 function persistConversations() {
-  conversations = conversations.slice(0, 30);
-  if (activeConversation) {
-    activeConversation.updatedAt = Date.now();
-    conversations.sort((a, b) => b.updatedAt - a.updatedAt);
-  }
-  if (currentUser) localStorage.setItem(userStorageKey('activeConversationId'), activeConversationId || '');
+  if (!currentUser || !activeConversation) return;
+  activeConversation.updatedAt = Date.now();
+  conversations.sort((a, b) => b.updatedAt - a.updatedAt);
+  pendingHistory.set(activeConversation.id, activeConversation);
   clearTimeout(historySaveTimer);
-  historySaveTimer = setTimeout(() => {
-    fetch('/api/conversations', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversations }) }).catch(() => {});
-  }, 250);
+  historySaveTimer = setTimeout(flushHistory, 700);
+}
+function flushHistory() {
+  clearTimeout(historySaveTimer);
+  if (!pendingHistory.size) return historySave;
+  const changes = [...pendingHistory.values()].map(conversation => [conversation, JSON.stringify(conversation)]);
+  pendingHistory.clear();
+  historySave = historySave.then(async () => {
+    let saved = true;
+    let notice = '';
+    for (const [conversation, snapshot] of changes) {
+      try {
+        const body = JSON.stringify({ conversation: { ...JSON.parse(snapshot), revision: conversation.revision || 0 } });
+        const response = await fetch('/api/conversations', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body });
+        if (response.status === 409) notice = '对话在其他页面更新，当前内容未保存';
+        if (!response.ok) throw new Error('无法保存对话');
+        conversation.revision = (await response.json()).revision;
+      } catch {
+        pendingHistory.set(conversation.id, conversation);
+        saved = false;
+      }
+    }
+    const status = $('#history-save-status');
+    status.hidden = saved;
+    status.textContent = notice || '对话未保存 · 重试';
+    return saved;
+  });
+  return historySave;
+}
+$('#history-save-status').addEventListener('click', () => void flushHistory());
+function rememberSelection() {
+  localStorage.setItem(userStorageKey('activeConversationId'), activeConversationId || '');
 }
 async function loadConversationHistory() {
+  historyLoading = true;
+  historyLoadFailed = false;
+  setBusy(busy);
+  renderHistory();
   try {
     const response = await fetch('/api/conversations');
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || '无法读取历史对话');
     conversations = Array.isArray(result.conversations) ? result.conversations : [];
   } catch (error) {
+    historyLoadFailed = true;
     $('#hint').textContent = '暂时无法加载历史对话，请刷新页面重试。';
     $('#hint').classList.add('error');
   }
+  historyLoading = false;
+  setBusy(busy);
   activeConversation = conversations.find((conversation) => conversation.id === activeConversationId)
-    || conversations[0] || null;
+    || (activeConversationId === null ? conversations[0] : null) || null;
   activeConversationId = activeConversation?.id || null;
   codexSessionId = activeConversation?.threadId || null;
   renderHistory();
   renderTranscript(activeConversation);
   $('#chat-title').textContent = activeConversation?.title || '新对话';
-  if (activeConversation && activeConversationId !== localStorage.getItem(userStorageKey('activeConversationId'))) persistConversations();
 }
 function renderHistory() {
   const history = $('#history'); history.replaceChildren();
-  for (const conversation of conversations) {
+  const query = $('#history-search').value.trim().toLocaleLowerCase();
+  const visible = query ? conversations.filter(conversation =>
+    conversation.title.toLocaleLowerCase().includes(query) ||
+    conversation.messages.some(message => message.text?.toLocaleLowerCase().includes(query))
+  ) : conversations;
+  for (const conversation of visible) {
     const button = document.createElement('button');
     button.className = `history-item${conversation.id === activeConversationId ? ' selected' : ''}`;
-    button.textContent = conversation.title || '新对话';
+    const title = document.createElement('span');
+    title.textContent = conversation.title || '新对话';
+    const time = document.createElement('time');
+    time.textContent = new Date(conversation.updatedAt || conversation.createdAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+    button.append(title, time);
     button.title = conversation.title || '';
+    button.disabled = busy || uploadingCount > 0 || historyLoading;
+    if (conversation.id === activeConversationId) button.setAttribute('aria-current', 'true');
     button.onclick = () => openConversation(conversation.id);
     history.append(button);
   }
-  $('.nav-count').textContent = String(conversations.length).padStart(2, '0');
+  if (!visible.length) {
+    const empty = document.createElement('p');
+    empty.className = 'history-empty';
+    empty.textContent = historyLoading ? '正在加载对话…' : historyLoadFailed ? '暂时无法加载对话' : query ? '没有找到匹配的对话' : '还没有对话';
+    history.append(empty);
+  }
 }
 function openConversation(id) {
-  if (busy) return;
+  if (busy || uploadingCount || historyLoading) return;
+  if (id !== activeConversationId) saveDraft();
   activeConversationId = id;
   activeConversation = conversations.find((conversation) => conversation.id === id) || null;
   codexSessionId = activeConversation?.threadId || null;
-  persistConversations(); renderHistory(); renderTranscript(activeConversation);
+  rememberSelection();
+  renderHistory(); renderTranscript(activeConversation);
+  restoreDraft();
   $('#chat-title').textContent = activeConversation?.title || '新对话';
   $('#sidebar').classList.remove('open');
+  input.focus();
 }
 function renderTranscript(conversation) {
   messages.replaceChildren();
@@ -204,12 +300,13 @@ function renderTranscript(conversation) {
       userMessage(message.text, false, message.attachments || []);
       continue;
     }
-    const view = assistantMessage(message, false);
+    const view = assistantMessage(null, false);
     for (const step of message.steps || []) addStep(view, step.id, step.title, step.detail, step.status, false, { startedAtMs: step.startedAtMs, completedAtMs: step.completedAtMs, durationMs: step.durationMs });
     renderMarkdown(view.answer, message.text || '');
     if (message.errorDetail) appendErrorDetails(view.answer, message.errorDetail);
     view.meta.textContent = message.meta === 'Codex 本机会话' ? '' : (message.meta || '');
-    setActivity(view, message.activity || '本轮任务已完成', false);
+    setActivity(view, message.status === 'running' ? '上次生成已中断' : message.activity || '已完成', false);
+    if (!view.steps.size && (!message.status || message.status === 'completed')) view.activity.remove();
     view.activity.open = false;
   }
   keepBottom();
@@ -324,9 +421,12 @@ function loadUsageStatus(forceRefresh = false) {
       renderUsageWindow('five', fiveHour, noFiveHourWindow ? '当前没有此时段' : '暂不可用');
       renderUsageWindow('week', weekly, '暂不可用');
       const updatedAt = Number(result.fetchedAt) || Date.now();
+      usageUpdatedAt = updatedAt;
       $('#usage-updated').textContent = `更新于 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} · 每分钟自动更新`;
     } catch {
-      if (currentUser) renderUsageUnavailable();
+      if (currentUser && usageUpdatedAt) {
+        $('#usage-updated').textContent = `刷新失败 · 上次更新于 ${new Date(usageUpdatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+      } else if (currentUser) renderUsageUnavailable();
     } finally {
       button.disabled = false;
       usageRefreshRequest = null;
@@ -344,6 +444,7 @@ function startUsagePolling() {
 function stopUsagePolling() {
   clearInterval(usageRefreshTimer);
   usageRefreshTimer = null;
+  usageUpdatedAt = null;
   $('#usage-details').hidden = true;
   $('#usage-details').open = false;
   renderUsageUnavailable('登录后查看额度');
@@ -377,8 +478,9 @@ async function enterWorkspace(user) {
   $('#profile-avatar').textContent = Array.from(name)[0]?.toUpperCase() || 'C';
   $('#auth-screen').hidden = true;
   $('#app').classList.remove('auth-locked');
-  await Promise.all([loadModels(), loadConversationHistory()]);
   startUsagePolling();
+  await Promise.all([loadModels(), loadConversationHistory()]);
+  if (workspaceDialog.open) syncWorkspacePreferences();
 }
 
 async function initializeAuth() {
@@ -413,10 +515,14 @@ $('#auth-form').addEventListener('submit', async (event) => {
   } finally { submit.disabled = false; }
 });
 $('#logout').addEventListener('click', async () => {
-  if (busy) return;
-  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  if (busy || uploadingCount || historyLoading || !(await flushHistory())) return;
+  const response = await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
+  if (!response?.ok) return;
   stopUsagePolling();
   currentUser = null; conversations = []; activeConversation = null; activeConversationId = null; codexSessionId = null;
+  drafts.clear();
+  input.value = '';
+  $('#history-search').value = '';
   selectedAttachments = []; renderAttachmentList();
   messages.replaceChildren(); $('#history').replaceChildren(); $('#auth-screen').hidden = false; $('#app').classList.add('auth-locked');
   $('#auth-form').reset(); selectAuthMode('login');
@@ -427,8 +533,12 @@ function setBusy(value) {
   busy = value;
   $('#send').classList.toggle('hidden', value);
   $('#stop').classList.toggle('hidden', !value);
-  $('#send').disabled = value || uploadingCount > 0;
-  $('#attach-button').disabled = value || uploadingCount > 0;
+  $('#send').disabled = value || uploadingCount > 0 || historyLoading;
+  $('#attach-button').disabled = value || uploadingCount > 0 || historyLoading;
+  $('#new-chat').disabled = value || uploadingCount > 0 || historyLoading;
+  $('#reset').disabled = $('#new-chat').disabled;
+  for (const button of $('#history').querySelectorAll('button')) button.disabled = $('#new-chat').disabled;
+  $('#stop').disabled = !runningTurn;
 }
 function userMessage(text, persist = true, attachments = []) {
   const row = document.createElement('article');
@@ -439,7 +549,8 @@ function userMessage(text, persist = true, attachments = []) {
   if (attachments.length) {
     const list = document.createElement('div'); list.className = 'user-attachment-list';
     for (const attachment of attachments) {
-      const chip = document.createElement('span'); chip.className = 'user-attachment';
+      const chip = attachmentControl(attachment);
+      chip.className = 'user-attachment';
       const icon = document.createElement('span'); icon.className = 'user-attachment-icon'; icon.textContent = attachment.mime?.startsWith('image/') ? '▧' : '▤';
       const details = document.createElement('span'); details.className = 'user-attachment-details';
       const name = document.createElement('strong'); name.className = 'user-attachment-name'; name.textContent = attachment.name;
@@ -672,7 +783,7 @@ async function runCodex(view, prompt, attachments) {
         if (activeConversation) { activeConversation.threadId = codexSessionId; persistConversations(); }
         continue;
       }
-      if (payload.type === 'approval') { await showApproval(view, payload); continue; }
+      if (payload.type === 'approval') { void showApproval(view, payload); continue; }
       if (payload.type === 'delta') {
         const previous = view.messageParts.get(payload.itemId) || '';
         view.messageParts.set(payload.itemId, previous + payload.delta);
@@ -689,8 +800,14 @@ async function runCodex(view, prompt, attachments) {
       if (payload.type === 'error') throw new Error(payload.message);
       if (payload.type === 'done') { doneReceived = true; continue; }
       const event = payload.event;
-      if (event.type === 'turn.started') setActivity(view, '正在思考');
-      if (event.type === 'turn.interrupted') { interrupted = true; finish(view, '已取消，任务已停止'); continue; }
+      if (!event) continue;
+      if (event.type === 'turn.started') {
+        if (event.turnId && codexSessionId) runningTurn = { threadId: codexSessionId, turnId: event.turnId };
+        setBusy(true);
+        setActivity(view, '正在思考');
+      }
+      if (event.type === 'turn.interrupted') { interrupted = true; runningTurn = null; setBusy(true); finish(view, '已停止'); continue; }
+      if (event.type === 'turn.completed') { runningTurn = null; setBusy(true); }
       if (event.type === 'turn.failed' || event.type === 'error') throw new Error(event.error?.message || event.message || '请求暂时没有完成。');
       if (!event.item) continue;
       const item = event.item;
@@ -712,21 +829,29 @@ async function runCodex(view, prompt, attachments) {
   }
   if (!doneReceived) throw new Error('连接提前中断，请重试');
   if (view.record) view.record.status = interrupted ? 'interrupted' : 'completed';
-  if (!view.steps.size) view.activity.remove(); else if (!interrupted) finish(view);
-  if (!view.answer.textContent) renderMarkdown(view.answer, '这次没有生成文字内容。');
+  if (!interrupted) finish(view);
+  if (!interrupted && !view.steps.size) view.activity.remove();
+  if (view.renderFrame) { cancelAnimationFrame(view.renderFrame); view.renderFrame = null; }
+  if (view.record.text) renderMarkdown(view.answer, view.record.text);
+  else {
+    view.record.text = interrupted ? '已停止生成。' : '这次没有生成文字内容。';
+    renderMarkdown(view.answer, view.record.text);
+  }
 }
 async function send(text) {
   text = text.trim();
   if (!text && selectedAttachments.length) text = '请查看附件并帮助我处理。';
-  if (!text || busy || uploadingCount) return;
+  if (!text || busy || uploadingCount || historyLoading || !currentUser) return;
   const attachments = selectedAttachments.slice();
   selectedAttachments = []; renderAttachmentList();
+  drafts.delete(activeConversationId);
   $('#welcome').classList.add('hidden'); input.value = ''; input.style.height = 'auto';
   if (!activeConversation) {
     activeConversation = { id: createConversationId(), threadId: codexSessionId, title: text.slice(0, 64), createdAt: Date.now(), messages: [] };
     activeConversationId = activeConversation.id;
     conversations.unshift(activeConversation);
   } else if (!activeConversation.messages.length) activeConversation.title = text.slice(0, 64);
+  rememberSelection();
   $('#chat-title').textContent = activeConversation.title;
   userMessage(text, true, attachments);
   const record = { role: 'assistant', text: '', activity: '正在准备', steps: [], meta: '', status: 'running', attachments: [] };
@@ -735,33 +860,122 @@ async function send(text) {
   controller = new AbortController(); setBusy(true); keepBottom();
   try { await runCodex(view, text, attachments); }
   catch (error) {
+    if (view.renderFrame) { cancelAnimationFrame(view.renderFrame); view.renderFrame = null; }
+    renderMarkdown(view.answer, record.text);
     finish(view, error.name === 'AbortError' ? '已停止' : '暂时没有完成');
     record.status = error.name === 'AbortError' ? 'interrupted' : 'error';
     if (error.name !== 'AbortError') {
-      record.text = '这次没有完成，请稍后重试。'; record.errorDetail = error.message;
-      const note = document.createElement('p'); note.className = 'error'; note.textContent = record.text; view.answer.append(note);
+      const message = '这次没有完成，请稍后重试。';
+      record.text = record.text ? `${record.text}\n\n${message}` : message;
+      record.errorDetail = error.message;
+      const note = document.createElement('p'); note.className = 'error'; note.textContent = message; view.answer.append(note);
       appendErrorDetails(view.answer, record.errorDetail);
     }
     else if (!view.answer.textContent) { record.text = '已停止当前任务。'; renderMarkdown(view.answer, record.text); }
     persistConversations();
-  } finally { controller = null; setBusy(false); keepBottom(); input.focus(); }
+  } finally {
+    controller?.abort();
+    controller = null;
+    runningTurn = null;
+    setBusy(false);
+    void flushHistory();
+    keepBottom();
+    if (!workspaceDialog.open && !attachmentDialog.open) input.focus();
+  }
 }
 form.addEventListener('submit', event => { event.preventDefault(); send(input.value); });
 input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); } });
 input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 140)}px`; });
-$('#stop').addEventListener('click', () => controller?.abort());
-document.querySelectorAll('[data-prompt]').forEach(button => button.addEventListener('click', () => send(button.dataset.prompt)));
+$('#stop').addEventListener('click', async () => {
+  const turn = runningTurn;
+  if (!turn) return;
+  const button = $('#stop');
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/codex/stop', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(turn),
+    });
+    if (!response.ok) throw new Error('停止失败');
+  } catch {
+    if (runningTurn !== turn) return;
+    $('#hint').textContent = '暂时无法停止，请重试。';
+    $('#hint').classList.add('error');
+    button.disabled = false;
+  }
+});
 function reset() {
-  if (busy) return;
+  if (busy || uploadingCount || historyLoading) return;
+  if (activeConversationId) saveDraft();
   codexSessionId = null; activeConversation = null; activeConversationId = null;
-  selectedAttachments = []; renderAttachmentList();
-  persistConversations(); renderHistory(); messages.replaceChildren();
+  rememberSelection(); renderHistory(); messages.replaceChildren();
   $('#welcome').classList.remove('hidden'); $('#chat-title').textContent = '新对话';
-  input.value = ''; input.focus(); $('#sidebar').classList.remove('open');
+  restoreDraft(); input.focus(); $('#sidebar').classList.remove('open');
 }
-$('#new-chat').addEventListener('click', reset); $('#reset').addEventListener('click', reset); $('#nav-home').addEventListener('click', () => $('#sidebar').classList.remove('open'));
+function saveDraft() {
+  if (input.value || selectedAttachments.length) {
+    drafts.set(activeConversationId, { text: input.value, attachments: selectedAttachments });
+  } else drafts.delete(activeConversationId);
+}
+function restoreDraft() {
+  const draft = drafts.get(activeConversationId);
+  input.value = draft?.text || '';
+  selectedAttachments = draft?.attachments || [];
+  renderAttachmentList();
+  input.dispatchEvent(new Event('input'));
+}
+function syncWorkspacePreferences() {
+  for (const [sourceId, targetId] of [['model-select', 'workspace-model'], ['effort-select', 'workspace-effort']]) {
+    const source = $(`#${sourceId}`);
+    const target = $(`#${targetId}`);
+    target.replaceChildren(...Array.from(source.options, option => option.cloneNode(true)));
+    target.value = source.value;
+    target.disabled = source.disabled;
+  }
+}
+function openWorkspace() {
+  if (!currentUser || workspaceDialog.open) return;
+  $('#workspace-user').textContent = currentUser.username || currentUser.name;
+  $('#workspace-avatar').textContent = $('#profile-avatar').textContent;
+  syncWorkspacePreferences();
+  workspaceDialog.showModal();
+}
+$('#new-chat').addEventListener('click', reset);
+$('#reset').addEventListener('click', reset);
+$('#nav-home').addEventListener('click', openWorkspace);
+$('#open-workspace').addEventListener('click', openWorkspace);
+$('#close-workspace').addEventListener('click', () => workspaceDialog.close());
+$('#workspace-model').addEventListener('change', event => {
+  const select = $('#model-select');
+  select.value = event.target.value;
+  select.dispatchEvent(new Event('change'));
+  syncWorkspacePreferences();
+});
+$('#workspace-effort').addEventListener('change', event => {
+  const select = $('#effort-select');
+  select.value = event.target.value;
+  select.dispatchEvent(new Event('change'));
+});
+$('#workspace-usage').addEventListener('click', event => {
+  event.stopPropagation();
+  workspaceDialog.close();
+  $('#sidebar').classList.remove('open');
+  const usage = $('#usage-details');
+  usage.open = true;
+  $('.usage-summary', usage).focus();
+});
+$('#history-search').addEventListener('input', renderHistory);
+$('#welcome-history').addEventListener('click', () => {
+  $('#sidebar').classList.add('open');
+  $('#history-search').focus();
+});
+$('#close-attachment').addEventListener('click', () => attachmentDialog.close());
+$('#attachment-image').addEventListener('error', event => {
+  event.target.hidden = true;
+  $('#attachment-preview-error').hidden = false;
+});
+attachmentDialog.addEventListener('close', () => $('#attachment-image').removeAttribute('src'));
 $('#open-sidebar').addEventListener('click', () => $('#sidebar').classList.add('open')); $('#close-sidebar').addEventListener('click', () => $('#sidebar').classList.remove('open'));
-document.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); reset(); } });
+document.addEventListener('keydown', event => { if (currentUser && !workspaceDialog.open && !attachmentDialog.open && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); reset(); } });
 
 function renderAttachmentList() {
   const container = $('#attachment-row'); container.replaceChildren();
@@ -779,9 +993,10 @@ function renderAttachmentList() {
 $('#attach-button').addEventListener('click', () => $('#file-input').click());
 $('#file-input').addEventListener('change', async (event) => {
   const files = [...event.target.files]; event.target.value = '';
+  if (!files.length || busy || uploadingCount || historyLoading || !currentUser) return;
   if (selectedAttachments.length + files.length > 5) { $('#hint').textContent = '每条消息最多添加 5 个附件'; return; }
   uploadingCount++;
-  $('#hint').textContent = '正在添加附件…'; $('#send').disabled = true;
+  $('#hint').textContent = '正在添加附件…'; setBusy(false);
   try {
     for (const file of files) {
       if (file.size > 20 * 1024 * 1024) throw new Error(`${file.name} 超过 20 MB`);
@@ -790,15 +1005,14 @@ $('#file-input').addEventListener('change', async (event) => {
       if (!response.ok) throw new Error(result.error || `无法添加 ${file.name}`);
       selectedAttachments.push(result);
     }
-    renderAttachmentList();
     $('#hint').textContent = 'Enter 发送 · Shift + Enter 换行'; $('#hint').classList.remove('error');
   } catch (error) {
     $('#hint').textContent = error.message;
     $('#hint').classList.add('error');
   } finally {
     uploadingCount--;
-    $('#send').disabled = busy || uploadingCount > 0;
-    $('#attach-button').disabled = busy || uploadingCount > 0;
+    renderAttachmentList();
+    setBusy(busy);
   }
 });
 

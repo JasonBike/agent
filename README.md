@@ -9,7 +9,9 @@ Requires Node.js 18+ and the Codex CLI installed and authenticated on the same m
     npm ci
     npm start
 
-Open http://127.0.0.1:4173/. Set PORT to choose another local port.
+Open http://127.0.0.1:4173/. Node serves the page, assets, APIs, uploads, and live responses on one listener. Codex app-server communicates with Node over standard input and output. It needs no separate inbound port.
+
+For a container or a LAN deployment, set `BIND_HOST=0.0.0.0` and set `APP_ORIGIN` to the exact browser-facing origin, including the scheme and a non-default port, for example `http://192.168.1.10:4173`. Publish TCP 4173 for the app. `PORT` overrides the default port when needed. Load these settings into the process environment before running `npm start`.
 
 ## How it works
 
@@ -19,7 +21,7 @@ Conversation transcripts, the active Codex thread ID, and timestamps are saved i
 
 The local account screen supports username/password registration and login. Usernames accept 2–32 Unicode letters or digits, underscores, and hyphens. Passwords are stored as scrypt hashes and sessions use HttpOnly cookies. On first startup the app creates a registration code in .data/registration-code and prints it in the server terminal. For deployment, set CODEX_REGISTRATION_CODE in the service environment. The code is shared by people registering on that instance.
 
-Conversation history is separated by web account, but all web accounts use the same OS-level Codex identity, project workspace, and model access. The server binds to 127.0.0.1. Do not expose it as a multi-user network service without per-user Codex and workspace isolation, HTTPS, and a deployment security review.
+Conversation history is separated by web account, but all web accounts use the same OS-level Codex identity, project workspace, and model access. The listener defaults to 127.0.0.1. Do not expose it as a multi-user network service without per-user Codex and workspace isolation, HTTPS, and a deployment security review.
 
 ## Permissions
 
@@ -32,8 +34,6 @@ If the installation uses an API key, configure CODEX_API_KEY in the server proce
 The model and reasoning effort selectors use the values returned by the signed-in Codex app-server, instead of a hard-coded model catalog. A selected model and effort are passed with each new turn.
 
 The top bar shows the remaining percentage and reset time for the account's 5-hour and weekly Codex limits when app-server provides them. It refreshes once per minute. API-key-only sessions may not expose ChatGPT subscription limits.
-
-The top bar reads `account/rateLimits/read` for the signed-in ChatGPT-backed Codex account and shows remaining percentage and reset time for the 5-hour and weekly windows when provided. API-key-only sessions may not provide these limits.
 
 Use the paperclip button to add up to five files per message, up to 20 MB per file. Images are attached as local image inputs. Text and source files are sent as text context; other file formats are made available under the account's local upload directory for Codex to inspect. Screenshots can also be pasted into the message box.
 

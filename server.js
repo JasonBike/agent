@@ -2,19 +2,30 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { randomUUID, randomBytes, createHash, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rename, open } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import readline from 'node:readline';
+import { pipeline } from 'node:stream/promises';
 import hljs from 'highlight.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4173);
+const bindHost = process.env.BIND_HOST || '127.0.0.1';
+const allowedOrigins = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
+if (process.env.APP_ORIGIN) {
+  const url = new URL(process.env.APP_ORIGIN);
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('APP_ORIGIN must use HTTP or HTTPS');
+  allowedOrigins.add(url.origin);
+}
 const dataDirectory = path.join(root, '.data');
 const historyPath = path.join(dataDirectory, 'conversations.json');
 const accountsPath = path.join(dataDirectory, 'accounts.json');
 const registrationCodePath = path.join(dataDirectory, 'registration-code');
 const scrypt = promisify(scryptCallback);
+const previewTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+const uploadIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const uploadExtensionPattern = /^\.[a-z0-9]{1,10}$/;
 const staticFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
@@ -114,6 +125,9 @@ function handleAppServerMessage(message) {
   if (!threadId) return;
   if (message.method === 'turn/completed') {
     const turn = message.params?.turn || {};
+    const session = sessions.get(threadId);
+    if (session && session.turnId === turn.id) session.turnId = null;
+    for (const [id, approval] of pendingApprovals) if (approval.params.threadId === threadId) pendingApprovals.delete(id);
     const eventType = turn.status === 'completed' ? 'turn.completed' : turn.status === 'interrupted' ? 'turn.interrupted' : 'turn.failed';
     sendToThread(threadId, { type: 'event', event: { type: eventType, status: turn.status, ...(turn.status === 'completed' ? {} : { error: turn.error }), usage: turn.usage } });
     void publishThreadName(threadId).finally(() => {
@@ -123,13 +137,18 @@ function handleAppServerMessage(message) {
     return;
   }
   if (message.method === 'turn/failed') {
+    const session = sessions.get(threadId);
+    if (session) session.turnId = null;
     sendToThread(threadId, { type: 'event', event: { type: 'turn.failed', error: message.params?.error } });
     sendToThread(threadId, { type: 'done' });
     for (const response of streams.get(threadId) || []) response.end();
     return;
   }
   if (message.method === 'turn/started') {
-    sendToThread(threadId, { type: 'event', event: { type: 'turn.started' } });
+    const turnId = message.params.turn?.id;
+    const session = sessions.get(threadId);
+    if (session) session.turnId = turnId;
+    sendToThread(threadId, { type: 'event', event: { type: 'turn.started', turnId } });
     return;
   }
   if (message.method === 'thread/name/updated' && typeof message.params?.threadName === 'string') {
@@ -191,12 +210,14 @@ async function publishThreadName(threadId) {
 }
 
 async function readJson(request, maxBytes = 30000) {
-  let body = '';
+  const chunks = [];
+  let size = 0;
   for await (const chunk of request) {
-    body += chunk;
-    if (body.length > maxBytes) throw new Error('请求过长');
+    size += chunk.length;
+    if (size > maxBytes) throw new Error('请求过长');
+    chunks.push(chunk);
   }
-  return JSON.parse(body);
+  return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
 }
 
 async function handleHighlight(request, response) {
@@ -265,7 +286,7 @@ async function createLoginSession(user, response, request) {
   authState.sessions = authState.sessions.filter((entry) => entry.expiresAt > Date.now());
   authState.sessions.push({ tokenHash: createHash('sha256').update(token).digest('hex'), userId: user.id, expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000 });
   await persistAuthState();
-  const secure = request.socket.encrypted ? '; Secure' : '';
+  const secure = request.socket.encrypted || (allowedOrigins.has(request.headers.origin) && request.headers.origin.startsWith('https://')) ? '; Secure' : '';
   response.setHeader('Set-Cookie', `codex_web_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}`);
   response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify({ user: publicUser(user) }));
@@ -337,9 +358,10 @@ function cleanConversation(value) {
     title: value.title.slice(0, 120),
     createdAt: Number(value.createdAt) || Date.now(),
     updatedAt: Number(value.updatedAt) || Date.now(),
-    messages: value.messages.slice(-40).map((message) => ({
+    revision: Number.isSafeInteger(value.revision) && value.revision >= 0 ? value.revision : 0,
+    messages: value.messages.map((message) => ({
       role: message?.role === 'user' ? 'user' : 'assistant',
-      text: typeof message?.text === 'string' ? message.text.slice(0, 20000) : '',
+      text: typeof message?.text === 'string' ? message.text : '',
       attachments: Array.isArray(message?.attachments) ? message.attachments.slice(0, 5).map((attachment) => ({
         id: String(attachment?.id || '').slice(0, 36),
         name: String(attachment?.name || '').slice(0, 180),
@@ -350,6 +372,7 @@ function cleanConversation(value) {
       activity: typeof message?.activity === 'string' ? message.activity.slice(0, 300) : '',
       meta: typeof message?.meta === 'string' ? message.meta.slice(0, 300) : '',
       status: typeof message?.status === 'string' ? message.status.slice(0, 40) : '',
+      errorDetail: typeof message?.errorDetail === 'string' ? message.errorDetail.slice(0, 4000) : '',
       steps: Array.isArray(message?.steps) ? message.steps.slice(0, 50).map((step) => ({
         id: String(step?.id || '').slice(0, 160),
         title: String(step?.title || '').slice(0, 400),
@@ -366,7 +389,7 @@ function cleanConversation(value) {
 async function loadHistory() {
   try {
     const parsed = JSON.parse(await readFile(historyPath, 'utf8'));
-    if (Array.isArray(parsed)) history = parsed.map(cleanConversation).filter(Boolean).slice(0, 30);
+    if (Array.isArray(parsed)) history = parsed.map(cleanConversation).filter(Boolean);
   } catch (error) {
     if (error.code !== 'ENOENT') console.error('Could not load local conversation history:', error.message);
   }
@@ -385,18 +408,31 @@ function persistHistory() {
 
 async function saveHistory(request, response, user) {
   const body = await readJson(request, 16_000_000);
-  if (!Array.isArray(body.conversations)) throw new Error('历史记录格式无效');
-  const incoming = body.conversations.map(cleanConversation).filter(Boolean);
+  const single = Object.hasOwn(body, 'conversation');
+  const values = single ? [body.conversation] : body.conversations;
+  if (!Array.isArray(values)) throw new Error('历史记录格式无效');
+  const incoming = values.map(cleanConversation);
+  if (incoming.some(conversation => !conversation)) throw new Error('历史记录格式无效');
+  const updated = new Map();
   for (const conversation of incoming) {
     if (conversation.ownerId && conversation.ownerId !== user.id) throw new Error('不能修改其他账户的对话');
     const threadOwner = history.find((item) => item.threadId && item.threadId === conversation.threadId && item.ownerId !== user.id);
     if (threadOwner) throw new Error('Codex 线程属于其他账户');
+    const previous = history.find(item => item.ownerId === user.id && item.id === conversation.id);
+    if (previous && (conversation.revision !== previous.revision || conversation.messages.length < previous.messages.length)) {
+      response.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ error: '这条对话已在其他页面更新' }));
+      return;
+    }
     conversation.ownerId = user.id;
+    conversation.revision = (previous?.revision ?? 0) + 1;
+    updated.set(conversation.id, conversation);
   }
-  history = [...incoming, ...history.filter((item) => item.ownerId !== user.id)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 1000);
+  history = [...updated.values(), ...history.filter(item => item.ownerId !== user.id || !updated.has(item.id))]
+    .sort((a, b) => b.updatedAt - a.updatedAt);
   await persistHistory();
   response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-  response.end(JSON.stringify({ ok: true }));
+  response.end(JSON.stringify({ ok: true, ...(single && { revision: incoming[0].revision }) }));
 }
 
 async function getModels() {
@@ -459,6 +495,7 @@ async function handleChat(request, response, user) {
       const ownedConversation = history.find((item) => item.ownerId === user.id && item.threadId === sessionId);
       if (!ownedConversation) throw new Error('找不到这条账户下的 Codex 会话');
       session = { threadId: sessionId, ownerId: user.id, busy: false };
+      sessions.set(sessionId, session);
     }
   } else session = { threadId: null, ownerId: user.id, busy: false };
   if (session.busy) throw new Error('当前会话正在处理中，请等待完成');
@@ -481,10 +518,13 @@ async function handleChat(request, response, user) {
     if (!streams.has(threadId)) streams.set(threadId, new Set());
     streams.get(threadId).add(response);
     send({ type: 'session', sessionId: threadId });
-    const closed = new Promise((resolve) => response.on('close', resolve));
+    const closed = new Promise((resolve) => {
+      if (response.destroyed) resolve();
+      else response.once('close', resolve);
+    });
     const input = [{ type: 'text', text: prompt }];
     for (const attachment of attachments) {
-      if (!/^[0-9a-f-]{36}$/i.test(attachment?.id || '') || !/^\.[a-z0-9]{1,10}$/i.test(attachment?.extension || '')) throw new Error('附件信息无效');
+      if (!uploadIdPattern.test(attachment?.id || '') || !uploadExtensionPattern.test(attachment?.extension?.toLowerCase() || '')) throw new Error('附件信息无效');
       const filename = `${attachment.id}${attachment.extension.toLowerCase()}`;
       const filePath = path.join(dataDirectory, 'uploads', user.id, filename);
       const contents = await readFile(filePath);
@@ -497,9 +537,12 @@ async function handleChat(request, response, user) {
         input.push({ type: 'text', text: `\n\n用户附加了文件“${String(attachment.name || filename).slice(0, 180)}”，请按需读取：${path.relative(root, filePath)}` });
       }
     }
-    const turn = rpc('turn/start', { threadId, input, model: selectedModel.model || selectedModel.id, effort: selectedEffort });
-    await Promise.race([turn, closed]);
+    if (response.destroyed) return;
+    await rpc('turn/start', { threadId, input, model: selectedModel.model || selectedModel.id, effort: selectedEffort });
     await closed;
+    if (!response.writableEnded && session.turnId) {
+      await rpc('turn/interrupt', { threadId, turnId: session.turnId }, 12000).catch(() => {});
+    }
   } catch (error) {
     if (!response.writableEnded) send({ type: 'error', message: error.message });
   } finally {
@@ -507,6 +550,17 @@ async function handleChat(request, response, user) {
     if (session.threadId) streams.get(session.threadId)?.delete(response);
     if (!response.writableEnded) response.end();
   }
+}
+
+async function stopTurn(request, response, user) {
+  const { threadId, turnId } = await readJson(request);
+  const session = sessions.get(threadId);
+  if (session?.ownerId !== user.id) throw new Error('找不到当前任务');
+  if (typeof turnId === 'string' && session.turnId === turnId) {
+    await rpc('turn/interrupt', { threadId, turnId }, 12000);
+  }
+  response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify({ ok: true }));
 }
 
 async function handleApproval(request, response, user) {
@@ -557,6 +611,39 @@ async function handleUpload(request, response, user) {
   response.end(JSON.stringify({ id, name: originalName, extension, mime: String(request.headers['x-file-type'] || '').slice(0, 100), size }));
 }
 
+async function serveUpload(response, user, file, preview) {
+  const extension = path.extname(file);
+  const id = path.basename(file, extension);
+  const inlineType = preview ? previewTypes[extension] : undefined;
+  if (file !== `${id}${extension}` || !uploadIdPattern.test(id) || !uploadExtensionPattern.test(extension) || (preview && !inlineType)) {
+    response.writeHead(404).end();
+    return;
+  }
+  const filePath = path.join(dataDirectory, 'uploads', user.id, file);
+  const handle = await open(filePath, 'r').catch(() => null);
+  if (!handle) {
+    response.writeHead(404).end();
+    return;
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, {
+      'Content-Type': inlineType || 'application/octet-stream',
+      'Content-Disposition': preview ? 'inline' : 'attachment',
+      'Content-Length': stat.size,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, no-store',
+    });
+    await pipeline(handle.createReadStream(), response);
+  } finally {
+    await handle.close();
+  }
+}
+
 async function main() {
   await startAppServer();
   await loadAuthState();
@@ -583,8 +670,10 @@ async function main() {
       catch { response.writeHead(404); response.end(); }
       return;
     }
-    if (request.method !== 'GET' && request.headers.origin && request.headers.origin !== `http://127.0.0.1:${port}` && request.headers.origin !== `http://localhost:${port}`) {
-      response.writeHead(403); response.end('Forbidden'); return;
+    if (request.method !== 'GET' && request.headers.origin && !allowedOrigins.has(request.headers.origin)) {
+      response.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ error: '当前访问地址未配置，请联系管理员。' }));
+      return;
     }
     try {
       if (await handleAuth(request, response, url.pathname)) return;
@@ -622,8 +711,10 @@ async function main() {
         return;
       }
       if (request.method === 'POST' && url.pathname === '/api/codex') await handleChat(request, response, user);
+      else if (request.method === 'POST' && url.pathname === '/api/codex/stop') await stopTurn(request, response, user);
       else if (request.method === 'POST' && url.pathname === '/api/approval') await handleApproval(request, response, user);
       else if (request.method === 'POST' && url.pathname === '/api/uploads') await handleUpload(request, response, user);
+      else if (request.method === 'GET' && url.pathname.startsWith('/api/uploads/')) await serveUpload(response, user, url.pathname.slice('/api/uploads/'.length), url.searchParams.get('preview') === '1');
       else if (request.method === 'PUT' && url.pathname === '/api/conversations') await saveHistory(request, response, user);
       else { response.writeHead(404); response.end(); }
     } catch (error) {
@@ -631,7 +722,7 @@ async function main() {
       response.end(JSON.stringify({ error: error.message }));
     }
   });
-  server.listen(port, '127.0.0.1', () => console.log(`Codex assistant running at http://127.0.0.1:${port}`));
+  server.listen(port, bindHost, () => console.log(`Codex assistant listening on ${bindHost}:${port}`));
   const shutdown = () => { server.close(); appServer?.kill('SIGTERM'); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
