@@ -28,6 +28,7 @@ const uploadIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const uploadExtensionPattern = /^\.[a-z0-9]{1,10}$/;
 const staticFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
+  '/workspace': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };
@@ -57,6 +58,7 @@ let historyWrite = Promise.resolve();
 let authState = { users: [], sessions: [] };
 let authWrite = Promise.resolve();
 let requiredRegistrationCode = process.env.CODEX_REGISTRATION_CODE || '';
+const tokenFields = ['totalTokens', 'inputTokens', 'cachedInputTokens', 'outputTokens', 'reasoningOutputTokens'];
 
 function writeRpc(message) {
   if (!appServer?.stdin?.writable) throw new Error('Codex app-server is not available');
@@ -125,12 +127,43 @@ function recordReplyText(run, itemId, text, append) {
   run.parts.set(itemId, append ? (run.parts.get(itemId) || '') + text : text);
   run.reply.text = [...run.parts.values()].filter(Boolean).join('\n\n');
   run.conversation.updatedAt = Date.now();
+  scheduleHistoryCheckpoint();
+}
+
+function scheduleHistoryCheckpoint() {
   if (historyCheckpoint === null) {
     historyCheckpoint = setTimeout(() => {
       historyCheckpoint = null;
       void persistHistory().catch(error => console.error('Could not save reply in progress:', error.message));
     }, 350);
   }
+}
+
+function readTokenUsage(value) {
+  if (!Number.isSafeInteger(value?.totalTokens) || value.totalTokens < 0) return null;
+  return Object.fromEntries(tokenFields.map(field => {
+    const count = value[field];
+    return [field, Number.isSafeInteger(count) && count >= 0 ? count : 0];
+  }));
+}
+
+function recordTurnUsage(session, { turnId, tokenUsage }) {
+  const total = readTokenUsage(tokenUsage?.total);
+  if (!session || !total) return;
+  const previous = session.tokenTotal;
+  session.tokenTotal = total;
+  const run = session.historyTurn;
+  if (!run || run.saved || !turnId || turnId !== session.turnId) return;
+
+  // Restored thread totals act as a baseline. The first live event can supply
+  // its own increment when the installed CLI sends no restored snapshot.
+  const delta = previous && total.totalTokens >= previous.totalTokens
+    ? Object.fromEntries(tokenFields.map(field => [field, Math.max(0, total[field] - previous[field])]))
+    : readTokenUsage(tokenUsage.last) || (!run.hadThread ? total : null);
+  if (!delta) return;
+  const current = run.reply.usage;
+  run.reply.usage = Object.fromEntries(tokenFields.map(field => [field, (current?.[field] || 0) + delta[field]]));
+  scheduleHistoryCheckpoint();
 }
 
 function finishHistoryTurn(run, status, error) {
@@ -201,6 +234,10 @@ function handleAppServerMessage(message) {
   if (typeof message.method !== 'string') return;
   const threadId = message.params?.threadId || message.params?.thread?.id;
   if (!threadId) return;
+  if (message.method === 'thread/tokenUsage/updated') {
+    recordTurnUsage(sessions.get(threadId), message.params);
+    return;
+  }
   if (message.method === 'turn/completed') {
     const turn = message.params?.turn || {};
     const session = sessions.get(threadId);
@@ -466,6 +503,8 @@ function cleanConversation(value) {
       activity: typeof message?.activity === 'string' ? message.activity.slice(0, 300) : '',
       meta: typeof message?.meta === 'string' ? message.meta.slice(0, 300) : '',
       status: typeof message?.status === 'string' ? message.status.slice(0, 40) : '',
+      createdAt: Number(message?.createdAt) || null,
+      usage: readTokenUsage(message?.usage),
       errorDetail: typeof message?.errorDetail === 'string' ? message.errorDetail.slice(0, 4000) : '',
       steps: Array.isArray(message?.steps) ? message.steps.slice(0, 50).map((step) => ({
         id: String(step?.id || '').slice(0, 160),
@@ -520,6 +559,12 @@ async function saveHistory(request, response, user) {
       response.end(JSON.stringify({ error: '这条对话已在其他页面更新' }));
       return;
     }
+    // The server owns usage bookkeeping. A client saving display metadata
+    // cannot overwrite or supply token figures.
+    for (const [index, message] of conversation.messages.entries()) {
+      message.usage = previous?.messages[index]?.usage ?? null;
+      message.createdAt = previous?.messages[index]?.createdAt ?? null;
+    }
     conversation.ownerId = user.id;
     conversation.revision = (previous?.revision ?? 0) + 1;
     updated.set(conversation.id, conversation);
@@ -546,8 +591,8 @@ function beginHistoryTurn(user, id, revision, threadId, prompt, attachments) {
   }
   const [question, assistant] = cleanConversation({
     id, title: conversation.title, messages: [
-      { role: 'user', text: prompt, attachments },
-      { role: 'assistant', status: 'running', activity: '正在生成' },
+      { role: 'user', text: prompt, attachments, createdAt: now },
+      { role: 'assistant', status: 'running', activity: '正在生成', createdAt: now },
     ],
   }).messages;
   conversation.messages.push(question, assistant);
@@ -555,7 +600,7 @@ function beginHistoryTurn(user, id, revision, threadId, prompt, attachments) {
   conversation.revision++;
   let resolveFinished;
   const finished = new Promise(resolve => { resolveFinished = resolve; });
-  const run = { key, conversation, reply: assistant, parts: new Map(), steps: new Map(), clients: new Set(), finished, resolveFinished };
+  const run = { key, conversation, reply: assistant, hadThread: Boolean(threadId), parts: new Map(), steps: new Map(), clients: new Set(), finished, resolveFinished };
   historyTurns.set(key, run);
   return run;
 }
@@ -623,6 +668,47 @@ async function getRateLimits(forceRefresh = false) {
     })
     .finally(() => { rateLimitsRequest = null; });
   return rateLimitsRequest;
+}
+
+function workspaceSummary(user, days, timeZone) {
+  let dateFormat;
+  try { dateFormat = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone }); }
+  catch { dateFormat = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone: 'UTC' }); }
+  const today = Date.parse(`${dateFormat.format(new Date())}T00:00:00Z`);
+  const daily = new Map();
+  const zero = () => Object.fromEntries(tokenFields.map(key => [key, 0]));
+  for (let i = days - 1; i >= 0; i--) {
+    const date = new Date(today - i * 86400000).toISOString().slice(0, 10);
+    daily.set(date, { date, ...zero(), measuredTurns: 0 });
+  }
+  const summary = {
+    conversations: 0, prompts: 0, attachments: 0, measuredTurns: 0,
+    unmeasuredTurns: 0, usage: zero(), daily: [...daily.values()],
+  };
+  const attachments = new Set();
+  for (const conversation of history) {
+    if (conversation.ownerId !== user.id) continue;
+    summary.conversations++;
+    for (const message of conversation.messages) {
+      if (message.role === 'user') summary.prompts++;
+      for (const attachment of message.attachments || []) if (attachment.id) attachments.add(attachment.id);
+      if (message.role !== 'assistant') continue;
+      if (!message.createdAt || !message.usage) {
+        if (message.status !== 'running') summary.unmeasuredTurns++;
+        continue;
+      }
+      const day = daily.get(dateFormat.format(new Date(message.createdAt)));
+      if (!day) continue;
+      for (const field of tokenFields) {
+        day[field] += message.usage[field];
+        summary.usage[field] += message.usage[field];
+      }
+      day.measuredTurns++;
+      summary.measuredTurns++;
+    }
+  }
+  summary.attachments = attachments.size;
+  return summary;
 }
 
 async function handleChat(request, response, user) {
@@ -913,6 +999,14 @@ async function main() {
             return run && !run.ready;
           }).map(conversation => conversation.id),
         }));
+        return;
+      }
+      if (request.method === 'GET' && url.pathname === '/api/workspace') {
+        const days = url.searchParams.get('days') === '30' ? 30 : 7;
+        const timeZone = url.searchParams.get('timeZone') || 'UTC';
+        const data = workspaceSummary(user, days, timeZone);
+        response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        response.end(JSON.stringify(data));
         return;
       }
       if (request.method === 'POST' && url.pathname === '/api/codex') await handleChat(request, response, user);

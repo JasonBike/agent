@@ -3,7 +3,7 @@ const messages = $('#messages');
 const input = $('#input');
 const form = $('#form');
 const scroll = $('#chat-scroll');
-const workspaceDialog = $('#workspace-dialog');
+const workspaceView = $('#workspace-view');
 const attachmentDialog = $('#attachment-dialog');
 let controller = null;
 let busy = false;
@@ -26,6 +26,10 @@ let selectedAttachments = [];
 let uploadingCount = 0;
 let usageRefreshTimer = null;
 let usageRefreshRequest = null;
+let workspaceDays = 7;
+let workspaceRequest = null;
+let workspaceStats = null;
+const formatCount = new Intl.NumberFormat('zh-CN');
 
 function userStorageKey(key) { return `codex:${currentUser?.id || 'anonymous'}:${key}`; }
 
@@ -65,6 +69,44 @@ function appendErrorDetails(target, detail) {
   const summary = document.createElement('summary'); summary.textContent = '查看详情';
   const output = document.createElement('pre'); output.textContent = detail;
   disclosure.append(summary, output); target.append(disclosure);
+}
+
+async function copyText(text) {
+  if (navigator.clipboard?.writeText && window.isSecureContext) {
+    try { return await navigator.clipboard.writeText(text); } catch { /* Try the HTTP-compatible copy path. */ }
+  }
+  const previousFocus = document.activeElement;
+  const temporary = document.createElement('textarea');
+  temporary.value = text;
+  temporary.className = 'clipboard-buffer';
+  temporary.readOnly = true;
+  document.body.append(temporary);
+  try {
+    temporary.select();
+    if (!document.execCommand('copy')) throw new Error('Copy unavailable');
+  } finally {
+    temporary.remove();
+    previousFocus?.focus({ preventScroll: true });
+  }
+}
+
+function addReplyCopy(view, text) {
+  if (!text?.trim() || $('.reply-copy', view.row)) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'reply-copy';
+  button.textContent = '复制回复';
+  button.addEventListener('click', async () => {
+    try {
+      await copyText(text);
+      button.textContent = '已复制';
+    } catch {
+      button.textContent = '复制失败';
+    }
+    clearTimeout(button.copyTimer);
+    button.copyTimer = setTimeout(() => { button.textContent = '复制回复'; }, 1500);
+  });
+  view.meta.insertAdjacentElement('afterend', button);
 }
 
 function decorateFileCitations(target) {
@@ -155,7 +197,7 @@ function decorateCodeBlocks(target) {
     const copy = document.createElement('button'); copy.className = 'code-copy'; copy.type = 'button'; copy.textContent = '复制代码';
     copy.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(code.textContent || '');
+        await copyText(code.textContent || '');
         copy.textContent = '已复制';
         setTimeout(() => { copy.textContent = '复制代码'; }, 1300);
       } catch { copy.textContent = '复制失败'; }
@@ -285,6 +327,7 @@ function renderHistory() {
 }
 function openConversation(id) {
   if (busy || uploadingCount || historyLoading) return;
+  if (!workspaceView.hidden) showWorkspacePage(false);
   if (id !== activeConversationId) saveDraft();
   activeConversationId = id;
   activeConversation = conversations.find((conversation) => conversation.id === id) || null;
@@ -314,6 +357,7 @@ function renderTranscript(conversation) {
     for (const step of message.steps || []) addStep(view, step.id, step.title, step.detail, step.status, { startedAtMs: step.startedAtMs, completedAtMs: step.completedAtMs, durationMs: step.durationMs });
     renderMarkdown(view.answer, message.text || '');
     if (message.errorDetail) appendErrorDetails(view.answer, message.errorDetail);
+    if (!live) addReplyCopy(view, message.text);
     view.meta.textContent = message.meta === 'Codex 本机会话' ? '' : (message.meta || '');
     const incomplete = message.status === 'running' || message.status === 'interrupted';
     setActivity(view, live ? '正在接回回复' : incomplete ? '回复未完成' : message.activity || '已完成', live);
@@ -413,12 +457,23 @@ function renderUsageWindow(prefix, window, missingText = '暂不可用') {
   $(`#usage-${prefix}-progress`).style.width = remaining === null ? '0%' : `${remaining}%`;
   $(`#usage-${prefix}-reset`).textContent = window ? usageResetText(window) : missingText;
   $(`#usage-${prefix}-summary`).title = window ? usageResetText(window) : missingText;
+  $(`#space-${prefix}-label`).textContent = label;
+  const progress = $(`#space-${prefix}-progress`);
+  progress.hidden = remaining === null;
+  progress.value = remaining ?? 0;
+  progress.setAttribute('aria-label', `${prefix === 'five' ? '5 小时' : '周'}额度剩余百分比`);
+  $(`#space-${prefix}-reset`).textContent = window ? usageResetText(window) : '';
+}
+
+function updateQuotaStatus(message) {
+  $('#usage-updated').textContent = message;
+  $('#space-quota-status').textContent = message;
 }
 
 function renderUsageUnavailable(message = '额度暂不可用，请稍后重试。') {
   renderUsageWindow('five', null);
   renderUsageWindow('week', null);
-  $('#usage-updated').textContent = message;
+  updateQuotaStatus(message);
 }
 
 function loadUsageStatus(forceRefresh = false) {
@@ -426,6 +481,7 @@ function loadUsageStatus(forceRefresh = false) {
   if (usageRefreshRequest) return usageRefreshRequest;
   const button = $('#usage-refresh');
   button.disabled = true;
+  $('#workspace-usage').disabled = true;
   usageRefreshRequest = (async () => {
     try {
       const response = await fetch(`/api/status${forceRefresh ? '?refresh=1' : ''}`, { cache: 'no-store' });
@@ -438,13 +494,14 @@ function loadUsageStatus(forceRefresh = false) {
       renderUsageWindow('week', weekly, '暂不可用');
       const updatedAt = Number(result.fetchedAt) || Date.now();
       usageUpdatedAt = updatedAt;
-      $('#usage-updated').textContent = `更新于 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} · 每分钟自动更新`;
+      updateQuotaStatus(`更新于 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} · 每分钟自动更新`);
     } catch {
       if (currentUser && usageUpdatedAt) {
-        $('#usage-updated').textContent = `刷新失败 · 上次更新于 ${new Date(usageUpdatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+        updateQuotaStatus(`刷新失败 · 上次更新于 ${new Date(usageUpdatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`);
       } else if (currentUser) renderUsageUnavailable();
     } finally {
       button.disabled = false;
+      $('#workspace-usage').disabled = false;
       usageRefreshRequest = null;
     }
   })();
@@ -494,9 +551,12 @@ async function enterWorkspace(user) {
   $('#profile-avatar').textContent = Array.from(name)[0]?.toUpperCase() || 'C';
   $('#auth-screen').hidden = true;
   $('#app').classList.remove('auth-locked');
+  $('#workspace-user').textContent = user.username || user.name;
+  $('#workspace-avatar').textContent = $('#profile-avatar').textContent;
+  showWorkspacePage(location.pathname === '/workspace', { updateHistory: false });
   startUsagePolling();
   await Promise.all([loadModels(), loadConversationHistory()]);
-  if (workspaceDialog.open) syncWorkspacePreferences();
+  if (!workspaceView.hidden) syncWorkspacePreferences();
 }
 
 async function initializeAuth() {
@@ -537,6 +597,8 @@ $('#logout').addEventListener('click', async () => {
   stopUsagePolling();
   currentUser = null; conversations = []; activeConversation = null; activeConversationId = null; codexSessionId = null;
   runningConversationIds.clear();
+  workspaceRequest?.abort();
+  workspaceStats = null;
   drafts.clear();
   input.value = '';
   $('#history-search').value = '';
@@ -1051,9 +1113,11 @@ async function followReply(view, openConnection) {
       queueConversationSave();
       await flushHistory();
     }
+    if (record.text) addReplyCopy(view, record.text);
     setBusy(false);
     keepBottom();
-    if (!workspaceDialog.open && !attachmentDialog.open) input.focus();
+    if (workspaceView.hidden && !attachmentDialog.open) input.focus();
+    if (!workspaceView.hidden) void loadWorkspaceSummary();
   }
   if (refreshHistory) await loadConversationHistory();
 }
@@ -1079,6 +1143,7 @@ $('#stop').addEventListener('click', async () => {
 });
 function reset() {
   if (busy || uploadingCount || historyLoading) return;
+  if (!workspaceView.hidden) showWorkspacePage(false);
   if (activeConversationId) saveDraft();
   codexSessionId = null; activeConversation = null; activeConversationId = null;
   rememberSelection(); renderHistory(); messages.replaceChildren();
@@ -1106,18 +1171,152 @@ function syncWorkspacePreferences() {
     target.disabled = source.disabled;
   }
 }
-function openWorkspace() {
-  if (!currentUser || workspaceDialog.open) return;
-  $('#workspace-user').textContent = currentUser.username || currentUser.name;
-  $('#workspace-avatar').textContent = $('#profile-avatar').textContent;
-  syncWorkspacePreferences();
-  workspaceDialog.showModal();
+function showWorkspacePage(visible, { updateHistory = true, focus = false } = {}) {
+  if (!currentUser) return;
+  const path = visible ? '/workspace' : '/';
+  if (updateHistory && location.pathname !== path) window.history.pushState(null, '', path);
+  workspaceView.hidden = !visible;
+  $('#chat-view').hidden = visible;
+  $('#chat-title').hidden = visible;
+  $('#chat-title-divider').hidden = visible;
+  const nav = $('#nav-home');
+  if (visible) nav.setAttribute('aria-current', 'page');
+  else nav.removeAttribute('aria-current');
+  $('#sidebar').classList.remove('open');
+  document.title = visible ? '我的空间 · Codex 助手' : 'Codex 助手';
+  if (visible) {
+    syncWorkspacePreferences();
+    void loadWorkspaceSummary();
+    if (focus) $('#workspace-title').focus();
+  } else {
+    workspaceRequest?.abort();
+    if (focus) input.focus();
+  }
+}
+
+function renderWorkspaceSummary(summary, notice = '') {
+  $('#space-conversations').textContent = summary ? formatCount.format(summary.conversations) : '—';
+  $('#space-prompts').textContent = summary ? formatCount.format(summary.prompts) : '—';
+  $('#space-attachments').textContent = summary ? formatCount.format(summary.attachments) : '—';
+  const measured = summary?.measuredTurns > 0;
+  const writeValue = (id, number) => { $(`#${id}`).textContent = measured ? formatCount.format(number) : '—'; };
+  writeValue('space-total-tokens', summary?.usage.totalTokens);
+  writeValue('space-input-tokens', summary?.usage.inputTokens);
+  writeValue('space-cached-tokens', summary?.usage.cachedInputTokens);
+  writeValue('space-output-tokens', summary?.usage.outputTokens);
+  writeValue('space-reasoning-tokens', summary?.usage.reasoningOutputTokens);
+  const composition = $('#space-breakdown-bar');
+  const usageSum = (summary?.usage.inputTokens || 0) + (summary?.usage.outputTokens || 0);
+  composition.hidden = !measured || !usageSum;
+  if (usageSum) composition.firstElementChild.style.width = `${100 * summary.usage.inputTokens / usageSum}%`;
+  const coverage = measured ? `近 ${workspaceDays} 天 · ${formatCount.format(summary.measuredTurns)} 轮有用量记录` : `近 ${workspaceDays} 天 · 暂无用量记录`;
+  $('#space-coverage').textContent = notice || (summary?.unmeasuredTurns
+    ? `${coverage}。较早或未上报用量的回复不计入。` : coverage);
+  const chart = $('#space-chart');
+  const detail = $('#space-chart-detail');
+  const empty = $('#space-chart-empty');
+  chart.replaceChildren();
+  chart.hidden = !measured;
+  detail.hidden = !measured;
+  empty.hidden = measured;
+  $('#space-export').disabled = !measured;
+  if (!measured) {
+    empty.textContent = notice || '发送新消息后，Codex 上报的用量会出现在这里。';
+    return;
+  }
+
+  const largestDay = Math.max(1, ...summary.daily.map(day => day.totalTokens));
+  let selected;
+  for (const day of summary.daily) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'space-chart-day';
+    const date = day.date.slice(5).replace('-', '/');
+    const usage = day.measuredTurns ? `${formatCount.format(day.totalTokens)} token · ${day.measuredTurns} 轮` : '无记录';
+    const label = `${date} · ${usage}`;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    const bar = document.createElement('span');
+    bar.className = 'space-chart-bar';
+    bar.style.setProperty('--bar-height', `${day.measuredTurns ? Math.max(3, (day.totalTokens / largestDay) * 100) : 0}%`);
+    const caption = document.createElement('small');
+    caption.textContent = date;
+    button.append(bar, caption);
+    button.addEventListener('mouseenter', () => { detail.textContent = label; });
+    button.addEventListener('focus', () => { detail.textContent = label; });
+    button.addEventListener('click', () => {
+      selected?.classList.remove('selected');
+      selected = button;
+      selected.classList.add('selected');
+      detail.textContent = label;
+    });
+    chart.append(button);
+    if (day.measuredTurns) selected = button;
+  }
+  selected?.click();
+  chart.classList.toggle('dense', workspaceDays === 30);
+}
+
+async function loadWorkspaceSummary() {
+  if (!currentUser || workspaceView.hidden) return;
+  workspaceRequest?.abort();
+  const request = new AbortController();
+  workspaceRequest = request;
+  const previous = workspaceStats;
+  if (!previous) renderWorkspaceSummary(null, '正在读取用量…');
+  const query = new URLSearchParams({
+    days: String(workspaceDays),
+    timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+  });
+  try {
+    const response = await fetch(`/api/workspace?${query}`, { cache: 'no-store', signal: request.signal });
+    if (!response.ok) throw new Error('用量暂不可用');
+    const summary = await response.json();
+    if (request.signal.aborted) return;
+    workspaceStats = summary;
+    renderWorkspaceSummary(summary);
+  } catch {
+    if (!request.signal.aborted) renderWorkspaceSummary(previous, previous ? '更新失败，显示上次读取的数据。' : '暂时无法读取用量，请重试。');
+  } finally {
+    if (workspaceRequest === request) workspaceRequest = null;
+  }
+}
+
+function exportWorkspaceUsage() {
+  if (!workspaceStats?.measuredTurns) return;
+  const lines = ['日期,总Token,输入Token,缓存输入Token,输出Token,推理输出Token,已记录轮数'];
+  for (const day of workspaceStats.daily) {
+    if (!day.measuredTurns) continue;
+    lines.push([day.date, day.totalTokens, day.inputTokens, day.cachedInputTokens, day.outputTokens, day.reasoningOutputTokens, day.measuredTurns].join(','));
+  }
+  const url = URL.createObjectURL(new Blob(['\uFEFF', lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `codex-usage-${workspaceDays}d.csv`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 $('#new-chat').addEventListener('click', reset);
 $('#reset').addEventListener('click', reset);
-$('#nav-home').addEventListener('click', openWorkspace);
-$('#open-workspace').addEventListener('click', openWorkspace);
-$('#close-workspace').addEventListener('click', () => workspaceDialog.close());
+$('#nav-home').addEventListener('click', () => showWorkspacePage(true, { focus: true }));
+$('#open-workspace').addEventListener('click', () => showWorkspacePage(true, { focus: true }));
+$('#close-workspace').addEventListener('click', () => showWorkspacePage(false, { focus: true }));
+window.addEventListener('popstate', () => showWorkspacePage(location.pathname === '/workspace', { updateHistory: false }));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void loadWorkspaceSummary(); });
+$('#space-export').addEventListener('click', exportWorkspaceUsage);
+for (const button of document.querySelectorAll('[data-workspace-days]')) {
+  button.addEventListener('click', () => {
+    const days = Number(button.dataset.workspaceDays);
+    if (days !== workspaceDays) {
+      workspaceStats = null;
+      workspaceDays = days;
+    }
+    for (const item of document.querySelectorAll('[data-workspace-days]')) item.setAttribute('aria-pressed', String(item === button));
+    void loadWorkspaceSummary();
+  });
+}
 $('#workspace-model').addEventListener('change', event => {
   const select = $('#model-select');
   select.value = event.target.value;
@@ -1129,14 +1328,7 @@ $('#workspace-effort').addEventListener('change', event => {
   select.value = event.target.value;
   select.dispatchEvent(new Event('change'));
 });
-$('#workspace-usage').addEventListener('click', event => {
-  event.stopPropagation();
-  workspaceDialog.close();
-  $('#sidebar').classList.remove('open');
-  const usage = $('#usage-details');
-  usage.open = true;
-  $('.usage-summary', usage).focus();
-});
+$('#workspace-usage').addEventListener('click', () => void loadUsageStatus(true));
 $('#history-search').addEventListener('input', renderHistory);
 $('#welcome-history').addEventListener('click', () => {
   $('#sidebar').classList.add('open');
@@ -1149,7 +1341,7 @@ $('#attachment-image').addEventListener('error', event => {
 });
 attachmentDialog.addEventListener('close', () => $('#attachment-image').removeAttribute('src'));
 $('#open-sidebar').addEventListener('click', () => $('#sidebar').classList.add('open')); $('#close-sidebar').addEventListener('click', () => $('#sidebar').classList.remove('open'));
-document.addEventListener('keydown', event => { if (currentUser && !workspaceDialog.open && !attachmentDialog.open && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); reset(); } });
+document.addEventListener('keydown', event => { if (currentUser && !attachmentDialog.open && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); reset(); } });
 
 function renderAttachmentList() {
   const container = $('#attachment-row'); container.replaceChildren();

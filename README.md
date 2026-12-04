@@ -35,6 +35,8 @@ The model and reasoning effort selectors use the values returned by the signed-i
 
 The top bar shows the remaining percentage and reset time for the account's 5-hour and weekly Codex limits when app-server provides them. It refreshes once per minute. API-key-only sessions may not expose ChatGPT subscription limits.
 
+The workspace page at `/workspace` summarizes the signed-in web account's stored conversations, messages, and attachments. It collects token usage from Codex usage notifications for new turns. The 7-day and 30-day views use the browser's time zone and offer CSV export. Conversations without recorded usage are excluded from the token totals. The separately displayed Codex quota is shared by the web accounts using that Codex connection.
+
 Use the paperclip button to add up to five files per message, up to 20 MB per file. Images are attached as local image inputs. Text and source files are sent as text context; other file formats are made available under the account's local upload directory for Codex to inspect. Screenshots can also be pasted into the message box.
 
 ## References
