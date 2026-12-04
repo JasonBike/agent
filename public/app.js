@@ -9,12 +9,12 @@ let controller = null;
 let busy = false;
 let availableModels = [];
 let conversations = [];
+let runningConversationIds = new Set();
 let currentUser = null;
 let authMode = 'login';
 let activeConversationId = null;
 let activeConversation = null;
 let codexSessionId = null;
-let historySaveTimer = null;
 const pendingHistory = new Map();
 let historySave = Promise.resolve(true);
 let historyLoading = false;
@@ -192,16 +192,13 @@ async function highlightCodeBlocks(target) {
   }));
 }
 
-function persistConversations() {
+function queueConversationSave() {
   if (!currentUser || !activeConversation) return;
   activeConversation.updatedAt = Date.now();
   conversations.sort((a, b) => b.updatedAt - a.updatedAt);
   pendingHistory.set(activeConversation.id, activeConversation);
-  clearTimeout(historySaveTimer);
-  historySaveTimer = setTimeout(flushHistory, 700);
 }
 function flushHistory() {
-  clearTimeout(historySaveTimer);
   if (!pendingHistory.size) return historySave;
   const changes = [...pendingHistory.values()].map(conversation => [conversation, JSON.stringify(conversation)]);
   pendingHistory.clear();
@@ -241,6 +238,7 @@ async function loadConversationHistory() {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || '无法读取历史对话');
     conversations = Array.isArray(result.conversations) ? result.conversations : [];
+    runningConversationIds = new Set(result.runningConversationIds || []);
   } catch (error) {
     historyLoadFailed = true;
     $('#hint').textContent = '暂时无法加载历史对话，请刷新页面重试。';
@@ -253,8 +251,9 @@ async function loadConversationHistory() {
   activeConversationId = activeConversation?.id || null;
   codexSessionId = activeConversation?.threadId || null;
   renderHistory();
-  renderTranscript(activeConversation);
+  const view = renderTranscript(activeConversation);
   $('#chat-title').textContent = activeConversation?.title || '新对话';
+  if (view) void reconnectReply(view);
 }
 function renderHistory() {
   const history = $('#history'); history.replaceChildren();
@@ -291,32 +290,42 @@ function openConversation(id) {
   activeConversation = conversations.find((conversation) => conversation.id === id) || null;
   codexSessionId = activeConversation?.threadId || null;
   rememberSelection();
-  renderHistory(); renderTranscript(activeConversation);
+  renderHistory();
+  const view = renderTranscript(activeConversation);
   restoreDraft();
   $('#chat-title').textContent = activeConversation?.title || '新对话';
   $('#sidebar').classList.remove('open');
   input.focus();
+  if (view) void reconnectReply(view);
 }
 function renderTranscript(conversation) {
   messages.replaceChildren();
   const hasMessages = Boolean(conversation?.messages?.length);
   $('#welcome').classList.toggle('hidden', hasMessages);
   if (!hasMessages) return;
+  let liveView;
   for (const message of conversation.messages) {
     if (message.role === 'user') {
       userMessage(message.text, false, message.attachments || []);
       continue;
     }
-    const view = assistantMessage(null, false);
-    for (const step of message.steps || []) addStep(view, step.id, step.title, step.detail, step.status, false, { startedAtMs: step.startedAtMs, completedAtMs: step.completedAtMs, durationMs: step.durationMs });
+    const live = runningConversationIds.has(conversation.id) && message === conversation.messages.at(-1);
+    const view = assistantMessage(null, live);
+    for (const step of message.steps || []) addStep(view, step.id, step.title, step.detail, step.status, { startedAtMs: step.startedAtMs, completedAtMs: step.completedAtMs, durationMs: step.durationMs });
     renderMarkdown(view.answer, message.text || '');
     if (message.errorDetail) appendErrorDetails(view.answer, message.errorDetail);
     view.meta.textContent = message.meta === 'Codex 本机会话' ? '' : (message.meta || '');
-    setActivity(view, message.status === 'running' ? '上次生成已中断' : message.activity || '已完成', false);
-    if (!view.steps.size && (!message.status || message.status === 'completed')) view.activity.remove();
+    const incomplete = message.status === 'running' || message.status === 'interrupted';
+    setActivity(view, live ? '正在接回回复' : incomplete ? '回复未完成' : message.activity || '已完成', live);
+    if (!live && !view.steps.size && (!message.status || message.status === 'completed')) view.activity.remove();
     view.activity.open = false;
+    if (live) {
+      view.record = message;
+      liveView = view;
+    }
   }
   keepBottom();
+  return liveView;
 }
 
 async function loadModels() {
@@ -527,6 +536,7 @@ $('#logout').addEventListener('click', async () => {
   if (!response?.ok) return;
   stopUsagePolling();
   currentUser = null; conversations = []; activeConversation = null; activeConversationId = null; codexSessionId = null;
+  runningConversationIds.clear();
   drafts.clear();
   input.value = '';
   $('#history-search').value = '';
@@ -570,7 +580,6 @@ function userMessage(text, persist = true, attachments = []) {
   messages.append(row);
   if (persist && activeConversation) {
     activeConversation.messages.push({ role: 'user', text, attachments });
-    persistConversations();
   }
 }
 function createConversationId() {
@@ -647,9 +656,9 @@ function setActivity(view, text, running = true) {
   updateTimers(view);
   if (running && !view.timer) view.timer = setInterval(() => updateTimers(view), 100);
   if (!running && view.timer) { clearInterval(view.timer); view.timer = null; updateTimers(view); }
-  if (view.record) { view.record.activity = text; persistConversations(); }
+  if (view.record) view.record.activity = text;
 }
-function addStep(view, id, title, detail = '', status = 'done', persist = true, incomingTiming = {}) {
+function addStep(view, id, title, detail = '', status = 'done', incomingTiming = {}) {
   title = friendlyStepTitle(title);
   let step = view.steps.get(id);
   if (!step) {
@@ -674,7 +683,6 @@ function addStep(view, id, title, detail = '', status = 'done', persist = true, 
     const savedTiming = { startedAtMs: timing.startedAtMs || null, completedAtMs: timing.completedAtMs || null, durationMs: timing.durationMs || null };
     if (existing) Object.assign(existing, { title, detail, status, ...savedTiming });
     else view.record.steps.push({ id, title, detail, status, ...savedTiming });
-    if (persist) persistConversations();
   }
   let content = $('.step-content', step);
   if (detail) { if (!content) { content = document.createElement('div'); content.className = 'step-content'; step.append(content); } content.textContent = detail; }
@@ -685,7 +693,7 @@ function finish(view, label = '已完成') {
   setActivity(view, label, false); view.activity.open = false;
   view.meta.textContent = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   if (view.record) view.record.meta = view.meta.textContent;
-  persistConversations(); keepBottom();
+  keepBottom();
 }
 
 function createReplyPlayback(target) {
@@ -757,6 +765,10 @@ function createReplyPlayback(target) {
   }
   document.addEventListener('visibilitychange', onVisibilityChange);
   return {
+    seed(nextText) {
+      text = nextText;
+      showRemaining();
+    },
     update(nextText) {
       if (nextText === text) return;
       text = nextText;
@@ -781,7 +793,6 @@ function renderMessageParts(view) {
   const text = [...view.messageParts.values()].filter(Boolean).join('\n\n');
   view.playback.update(text);
   if (view.record) view.record.text = text;
-  persistConversations();
 }
 function eventDetail(item) {
   const typeMap = { agentMessage: 'agent_message', commandExecution: 'command_execution', fileChange: 'file_change', mcpToolCall: 'mcp_tool_call', webSearch: 'web_search', todoList: 'todo_list', imageGeneration: 'image_generation' };
@@ -855,9 +866,26 @@ function showApproval(view, approval) {
 }
 async function runCodex(view, prompt, attachments) {
   setActivity(view, '正在准备');
-  const response = await fetch('/api/codex', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, sessionId: codexSessionId, model: $('#model-select').value, effort: $('#effort-select').value || undefined, attachments }), signal: controller.signal });
+  return fetch('/api/codex', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      prompt,
+      sessionId: codexSessionId,
+      conversationId: activeConversation.id,
+      revision: activeConversation.revision || 0,
+      model: $('#model-select').value,
+      effort: $('#effort-select').value || undefined,
+      attachments,
+    }),
+    signal: controller.signal,
+  });
+}
+
+async function readCodexStream(view, response) {
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `请求失败（${response.status}）`);
   const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ''; let doneReceived = false; let interrupted = false;
+  let streamError;
   while (true) {
     const chunk = await reader.read(); if (chunk.done) break;
     buffer += decoder.decode(chunk.value, { stream: true });
@@ -866,17 +894,24 @@ async function runCodex(view, prompt, attachments) {
       const block = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
       const line = block.split('\n').find(part => part.startsWith('data: ')); if (!line) continue;
       const payload = JSON.parse(line.slice(6));
+      if (payload.type === 'reply-snapshot') {
+        view.messageParts = new Map(payload.parts);
+        const text = [...view.messageParts.values()].filter(Boolean).join('\n\n');
+        view.record.text = text;
+        view.playback.seed(text);
+        continue;
+      }
       if (payload.type === 'thread-name') {
         if (activeConversation && activeConversation.threadId === payload.threadId && payload.name) {
           activeConversation.title = payload.name.slice(0, 120);
           $('#chat-title').textContent = activeConversation.title;
-          persistConversations(); renderHistory();
+          renderHistory();
         }
         continue;
       }
       if (payload.type === 'session') {
         codexSessionId = payload.sessionId;
-        if (activeConversation) { activeConversation.threadId = codexSessionId; persistConversations(); }
+        activeConversation.threadId = codexSessionId;
         continue;
       }
       if (payload.type === 'approval') { void showApproval(view, payload); continue; }
@@ -893,8 +928,15 @@ async function runCodex(view, prompt, attachments) {
         setActivity(view, '正在思考');
         continue;
       }
-      if (payload.type === 'error') throw new Error(payload.message);
-      if (payload.type === 'done') { doneReceived = true; continue; }
+      if (payload.type === 'error') { streamError = new Error(payload.message); continue; }
+      if (payload.type === 'done') {
+        doneReceived = true;
+        if (Number.isSafeInteger(payload.revision)) {
+          view.savedRevision = payload.revision;
+          activeConversation.revision = payload.revision;
+        }
+        continue;
+      }
       const event = payload.event;
       if (!event) continue;
       if (event.type === 'turn.started') {
@@ -904,7 +946,10 @@ async function runCodex(view, prompt, attachments) {
       }
       if (event.type === 'turn.interrupted') { interrupted = true; runningTurn = null; setBusy(true); finish(view, '已停止'); continue; }
       if (event.type === 'turn.completed') { runningTurn = null; setBusy(true); }
-      if (event.type === 'turn.failed' || event.type === 'error') throw new Error(event.error?.message || event.message || '请求暂时没有完成。');
+      if (event.type === 'turn.failed' || event.type === 'error') {
+        streamError = new Error(event.error?.message || event.message || '请求暂时没有完成。');
+        continue;
+      }
       if (!event.item) continue;
       const item = event.item;
       if (item.type === 'userMessage' || item.type === 'user_message') continue;
@@ -915,7 +960,7 @@ async function runCodex(view, prompt, attachments) {
       }
       const running = !['item/completed', 'item.completed'].includes(event.type);
       const error = item.status === 'failed' || item.status === 'declined' || item.type === 'error';
-      addStep(view, item.id || `${item.type}-${view.steps.size}`, title, detail, error ? 'error' : running ? 'running' : 'done', true, {
+      addStep(view, item.id || `${item.type}-${view.steps.size}`, title, detail, error ? 'error' : running ? 'running' : 'done', {
         startedAtMs: item.startedAtMs,
         completedAtMs: item.completedAtMs,
         durationMs: item.durationMs ?? item.duration_ms,
@@ -923,7 +968,8 @@ async function runCodex(view, prompt, attachments) {
       setActivity(view, running ? (title === '思考中' ? '正在思考' : `正在${title}`) : '正在继续');
     }
   }
-  if (!doneReceived) throw new Error('连接提前中断，请重试');
+  if (streamError) throw streamError;
+  if (!doneReceived) throw new Error('连接提前中断，已生成的内容可在历史中查看。');
   if (view.record) view.record.status = interrupted ? 'interrupted' : 'completed';
   if (view.record.text) await view.playback.drain();
   else {
@@ -933,6 +979,14 @@ async function runCodex(view, prompt, attachments) {
   if (!interrupted) finish(view);
   if (!interrupted && !view.steps.size) view.activity.remove();
 }
+async function reconnectReply(view) {
+  const id = activeConversation.id;
+  await followReply(view, () => fetch(`/api/codex/stream?conversationId=${encodeURIComponent(id)}`, {
+    cache: 'no-store',
+    signal: controller.signal,
+  }));
+}
+
 async function send(text) {
   text = text.trim();
   if (!text && selectedAttachments.length) text = '请查看附件并帮助我处理。';
@@ -948,36 +1002,60 @@ async function send(text) {
   } else if (!activeConversation.messages.length) activeConversation.title = text.slice(0, 64);
   rememberSelection();
   $('#chat-title').textContent = activeConversation.title;
+  setBusy(true);
   userMessage(text, true, attachments);
   const record = { role: 'assistant', text: '', activity: '正在准备', steps: [], meta: '', status: 'running', attachments: [] };
-  activeConversation.messages.push(record); persistConversations(); renderHistory();
+  activeConversation.messages.push(record); renderHistory();
   const view = assistantMessage(record);
+  await followReply(view, () => runCodex(view, text, attachments));
+}
+
+async function followReply(view, openConnection) {
+  const { record } = view;
+  const conversationId = activeConversationId;
+  let refreshHistory = false;
   view.playback = createReplyPlayback(view.answer);
-  controller = new AbortController(); setBusy(true); keepBottom();
-  try { await runCodex(view, text, attachments); }
+  controller = new AbortController();
+  setBusy(true);
+  keepBottom();
+  try {
+    const response = await openConnection();
+    if (response.status === 204) {
+      refreshHistory = true;
+      runningConversationIds.delete(conversationId);
+    } else {
+      await readCodexStream(view, response);
+    }
+  }
   catch (error) {
     await view.playback.drain();
-    finish(view, error.name === 'AbortError' ? '已停止' : '暂时没有完成');
-    record.status = error.name === 'AbortError' ? 'interrupted' : 'error';
-    if (error.name !== 'AbortError') {
-      const message = '这次没有完成，请稍后重试。';
-      record.text = record.text ? `${record.text}\n\n${message}` : message;
-      record.errorDetail = error.message;
-      const note = document.createElement('p'); note.className = 'error'; note.textContent = message; view.answer.append(note);
-      appendErrorDetails(view.answer, record.errorDetail);
+    const saved = view.savedRevision !== undefined;
+    finish(view, saved ? '暂时没有完成' : '回复连接已断开');
+    record.errorDetail = error.message;
+    if (saved) {
+      record.status = 'error';
+      if (!record.text) record.text = '这次没有完成，请稍后重试。';
     }
-    else if (!view.answer.textContent) { record.text = '已停止当前任务。'; renderMarkdown(view.answer, record.text); }
-    persistConversations();
+    const note = document.createElement('p');
+    note.className = 'error';
+    note.textContent = saved ? '这次没有完成，请稍后重试。' : '暂时无法显示后续回复，刷新页面可查看最新进度。';
+    view.answer.append(note);
+    appendErrorDetails(view.answer, record.errorDetail);
   } finally {
     view.playback.dispose();
     controller?.abort();
     controller = null;
     runningTurn = null;
+    if (view.savedRevision !== undefined) {
+      runningConversationIds.delete(conversationId);
+      queueConversationSave();
+      await flushHistory();
+    }
     setBusy(false);
-    void flushHistory();
     keepBottom();
     if (!workspaceDialog.open && !attachmentDialog.open) input.focus();
   }
+  if (refreshHistory) await loadConversationHistory();
 }
 form.addEventListener('submit', event => { event.preventDefault(); send(input.value); });
 input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); } });

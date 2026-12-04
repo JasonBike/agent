@@ -44,6 +44,8 @@ const sessions = new Map();
 const streams = new Map();
 const pendingApprovals = new Map();
 const pendingRpc = new Map();
+const historyTurns = new Map();
+let historyCheckpoint = null;
 let modelCatalogPromise;
 let rateLimitsCache = null;
 let rateLimitsCacheAt = 0;
@@ -83,11 +85,87 @@ function notify(method, params = {}) {
   writeRpc({ method, params });
 }
 
+function writeStreamEvent(response, payload) {
+  if (!response.destroyed && !response.writableEnded) response.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+function openReplyStream(response) {
+  response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+  response.flushHeaders();
+}
+
+function attachReplyStream(run, response) {
+  run.clients.add(response);
+  const heartbeat = setInterval(() => {
+    if (!response.destroyed && !response.writableEnded) response.write(': keepalive\n\n');
+  }, 15000);
+  response.once('close', () => {
+    clearInterval(heartbeat);
+    run.clients.delete(response);
+  });
+}
+
 function sendToThread(threadId, payload) {
-  const clients = streams.get(threadId);
-  if (!clients) return;
-  for (const response of clients) {
-    if (!response.writableEnded) response.write(`data: ${JSON.stringify(payload)}\n\n`);
+  const run = sessions.get(threadId)?.historyTurn;
+  if (run) {
+    if (payload.type === 'reasoning-delta') {
+      const previous = run.steps.get(payload.itemId);
+      run.steps.set(payload.itemId, { ...payload, delta: (previous?.delta || '') + payload.delta });
+    } else if (payload.event?.item && !['agentMessage', 'userMessage'].includes(payload.event.item.type)) {
+      const id = payload.event.item.id;
+      const previous = run.steps.get(id);
+      run.steps.set(id, previous?.type === 'reasoning-delta' && payload.event.type !== 'item.completed' ? previous : payload);
+    }
+  }
+  for (const response of (run?.clients || streams.get(threadId) || [])) writeStreamEvent(response, payload);
+}
+
+function recordReplyText(run, itemId, text, append) {
+  if (!run || run.saved) return;
+  run.parts.set(itemId, append ? (run.parts.get(itemId) || '') + text : text);
+  run.reply.text = [...run.parts.values()].filter(Boolean).join('\n\n');
+  run.conversation.updatedAt = Date.now();
+  if (historyCheckpoint === null) {
+    historyCheckpoint = setTimeout(() => {
+      historyCheckpoint = null;
+      void persistHistory().catch(error => console.error('Could not save reply in progress:', error.message));
+    }, 350);
+  }
+}
+
+function finishHistoryTurn(run, status, error) {
+  if (!run) return Promise.resolve();
+  if (run.saved) return run.saved;
+  run.reply.status = ['completed', 'interrupted'].includes(status) ? status : 'error';
+  run.reply.activity = status === 'completed' ? '已完成' : status === 'interrupted' ? '回复未完成' : '回复失败';
+  run.reply.errorDetail = typeof error?.message === 'string' ? error.message.slice(0, 4000) : '';
+  run.reply.meta = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  run.conversation.updatedAt = Date.now();
+  run.conversation.revision++;
+  run.saved = persistHistory().then(() => { run.ready = true; });
+  return run.saved;
+}
+
+async function endThreadStream(threadId, status, error, readTitle = false) {
+  const run = sessions.get(threadId)?.historyTurn;
+  const responses = run?.clients || streams.get(threadId) || [];
+  try {
+    if (readTitle) await publishThreadName(threadId, run);
+    await finishHistoryTurn(run, status, error);
+    for (const response of responses) {
+      if (!response.destroyed && !response.writableEnded) {
+        response.end(`data: ${JSON.stringify({ type: 'done', revision: run?.conversation.revision })}\n\n`);
+      }
+    }
+  } catch (failure) {
+    console.error('Could not save completed reply:', failure.message);
+    for (const response of responses) {
+      if (!response.destroyed && !response.writableEnded) {
+        response.end(`data: ${JSON.stringify({ type: 'error', message: '暂时无法保存回复' })}\n\n`);
+      }
+    }
+  } finally {
+    run?.resolveFinished();
   }
 }
 
@@ -130,18 +208,17 @@ function handleAppServerMessage(message) {
     for (const [id, approval] of pendingApprovals) if (approval.params.threadId === threadId) pendingApprovals.delete(id);
     const eventType = turn.status === 'completed' ? 'turn.completed' : turn.status === 'interrupted' ? 'turn.interrupted' : 'turn.failed';
     sendToThread(threadId, { type: 'event', event: { type: eventType, status: turn.status, ...(turn.status === 'completed' ? {} : { error: turn.error }), usage: turn.usage } });
-    void publishThreadName(threadId).finally(() => {
-      sendToThread(threadId, { type: 'done' });
-      for (const response of streams.get(threadId) || []) response.end();
-    });
+    const run = session?.historyTurn;
+    if (run) run.outcome = { status: turn.status, error: turn.error };
+    void endThreadStream(threadId, turn.status, turn.error, true);
     return;
   }
   if (message.method === 'turn/failed') {
     const session = sessions.get(threadId);
     if (session) session.turnId = null;
     sendToThread(threadId, { type: 'event', event: { type: 'turn.failed', error: message.params?.error } });
-    sendToThread(threadId, { type: 'done' });
-    for (const response of streams.get(threadId) || []) response.end();
+    if (session?.historyTurn) session.historyTurn.outcome = { status: 'error', error: message.params?.error };
+    void endThreadStream(threadId, 'error', message.params?.error);
     return;
   }
   if (message.method === 'turn/started') {
@@ -152,10 +229,13 @@ function handleAppServerMessage(message) {
     return;
   }
   if (message.method === 'thread/name/updated' && typeof message.params?.threadName === 'string') {
+    const run = sessions.get(threadId)?.historyTurn;
+    if (run && message.params.threadName.trim()) run.conversation.title = message.params.threadName.trim().slice(0, 120);
     sendToThread(threadId, { type: 'thread-name', threadId, name: message.params.threadName });
     return;
   }
   if (message.method === 'item/agentMessage/delta' && typeof message.params?.delta === 'string') {
+    recordReplyText(sessions.get(threadId)?.historyTurn, message.params.itemId, message.params.delta, true);
     sendToThread(threadId, { type: 'delta', itemId: message.params.itemId, delta: message.params.delta });
     return;
   }
@@ -169,6 +249,10 @@ function handleAppServerMessage(message) {
     'item/completed': 'item.completed',
   };
   if (itemEvents[message.method] && message.params?.item) {
+    const item = message.params.item;
+    if (message.method === 'item/completed' && item.type === 'agentMessage' && item.text) {
+      recordReplyText(sessions.get(threadId)?.historyTurn, item.id, item.text, false);
+    }
     sendToThread(threadId, { type: 'event', event: { type: itemEvents[message.method], item: message.params.item } });
   }
 }
@@ -190,6 +274,13 @@ async function startAppServer() {
     const error = new Error(`Codex app-server exited (${code ?? 'unknown'})`);
     for (const pending of pendingRpc.values()) { clearTimeout(pending.timeout); pending.reject(error); }
     pendingRpc.clear();
+    for (const run of historyTurns.values()) {
+      run.outcome ||= { status: 'interrupted', error };
+      if (run.conversation.threadId && sessions.get(run.conversation.threadId)?.historyTurn === run) {
+        sendToThread(run.conversation.threadId, { type: 'event', event: { type: 'turn.interrupted' } });
+        void endThreadStream(run.conversation.threadId, run.outcome.status, run.outcome.error);
+      }
+    }
     for (const clients of streams.values()) for (const response of clients) {
       if (!response.writableEnded) { response.write(`data: ${JSON.stringify({ type: 'error', message: error.message })}\n\n`); response.end(); }
     }
@@ -199,11 +290,14 @@ async function startAppServer() {
   notify('initialized', {});
 }
 
-async function publishThreadName(threadId) {
+async function publishThreadName(threadId, run) {
   try {
-    const result = await rpc('thread/read', { threadId, includeTurns: false });
+    const result = await rpc('thread/read', { threadId, includeTurns: false }, 3000);
     const name = result?.thread?.name;
-    if (typeof name === 'string' && name.trim()) sendToThread(threadId, { type: 'thread-name', threadId, name: name.trim() });
+    if (typeof name === 'string' && name.trim()) {
+      if (run) run.conversation.title = name.trim().slice(0, 120);
+      if (sessions.get(threadId)?.historyTurn === run) sendToThread(threadId, { type: 'thread-name', threadId, name: name.trim() });
+    }
   } catch (error) {
     console.error('Could not read Codex thread name:', error.message);
   }
@@ -419,7 +513,9 @@ async function saveHistory(request, response, user) {
     const threadOwner = history.find((item) => item.threadId && item.threadId === conversation.threadId && item.ownerId !== user.id);
     if (threadOwner) throw new Error('Codex 线程属于其他账户');
     const previous = history.find(item => item.ownerId === user.id && item.id === conversation.id);
-    if (previous && (conversation.revision !== previous.revision || conversation.messages.length < previous.messages.length)) {
+    const run = historyTurns.get(`${user.id}/${conversation.id}`);
+    if ((run && !run.ready) ||
+        (previous && (conversation.revision !== previous.revision || conversation.messages.length < previous.messages.length))) {
       response.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
       response.end(JSON.stringify({ error: '这条对话已在其他页面更新' }));
       return;
@@ -433,6 +529,62 @@ async function saveHistory(request, response, user) {
   await persistHistory();
   response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify({ ok: true, ...(single && { revision: incoming[0].revision }) }));
+}
+
+function beginHistoryTurn(user, id, revision, threadId, prompt, attachments) {
+  if (typeof id !== 'string' || !id || id.length > 100) throw new Error('无效的对话 ID');
+  const key = `${user.id}/${id}`;
+  let conversation = history.find(item => item.ownerId === user.id && item.id === id);
+  if (historyTurns.has(key)) throw new Error('这条对话仍在处理中，请稍后重试');
+  if ((conversation?.revision ?? 0) !== revision || (conversation?.threadId ?? null) !== (threadId ?? null)) {
+    throw new Error('这条对话已更新，请刷新页面后再发送');
+  }
+  const now = Date.now();
+  if (!conversation) {
+    conversation = { id, ownerId: user.id, title: prompt.slice(0, 64), threadId: null, createdAt: now, updatedAt: now, revision: 0, messages: [] };
+    history = [conversation, ...history];
+  }
+  const [question, assistant] = cleanConversation({
+    id, title: conversation.title, messages: [
+      { role: 'user', text: prompt, attachments },
+      { role: 'assistant', status: 'running', activity: '正在生成' },
+    ],
+  }).messages;
+  conversation.messages.push(question, assistant);
+  conversation.updatedAt = now;
+  conversation.revision++;
+  let resolveFinished;
+  const finished = new Promise(resolve => { resolveFinished = resolve; });
+  const run = { key, conversation, reply: assistant, parts: new Map(), steps: new Map(), clients: new Set(), finished, resolveFinished };
+  historyTurns.set(key, run);
+  return run;
+}
+
+function reconnectHistoryTurn(response, user, conversationId) {
+  const run = historyTurns.get(`${user.id}/${conversationId}`);
+  if (!run) {
+    response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+    return;
+  }
+  openReplyStream(response);
+  attachReplyStream(run, response);
+  writeStreamEvent(response, { type: 'reply-snapshot', parts: [...run.parts] });
+  const threadId = run.conversation.threadId;
+  if (threadId) writeStreamEvent(response, { type: 'session', sessionId: threadId });
+  const turnId = sessions.get(threadId)?.turnId;
+  if (turnId) writeStreamEvent(response, { type: 'event', event: { type: 'turn.started', turnId } });
+  for (const payload of run.steps.values()) writeStreamEvent(response, payload);
+  if (run.outcome) {
+    const { status, error } = run.outcome;
+    const type = status === 'completed' ? 'turn.completed' : status === 'interrupted' ? 'turn.interrupted' : 'turn.failed';
+    writeStreamEvent(response, { type: 'event', event: { type, error } });
+  } else if (threadId) {
+    for (const approval of pendingApprovals.values()) {
+      if (approval.params.threadId === threadId) {
+        writeStreamEvent(response, { type: 'approval', requestId: approval.id, method: approval.method, params: approval.params });
+      }
+    }
+  }
 }
 
 async function getModels() {
@@ -474,38 +626,48 @@ async function getRateLimits(forceRefresh = false) {
 }
 
 async function handleChat(request, response, user) {
-  const { prompt, sessionId, model: requestedModel, effort: requestedEffort, attachments = [] } = await readJson(request, 16_000_000);
+  const { prompt, sessionId, conversationId, revision, model: requestedModel, effort: requestedEffort, attachments = [] } = await readJson(request, 16_000_000);
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) throw new Error('请输入不超过 12000 字的内容');
   if (sessionId && (typeof sessionId !== 'string' || sessionId.length > 100)) throw new Error('无效的会话 ID');
   if (!Array.isArray(attachments) || attachments.length > 5) throw new Error('每次最多添加 5 个附件');
-  const models = await getModels();
-  const selectedModel = requestedModel ? models.find((candidate) => candidate.id === requestedModel) : models.find((candidate) => candidate.isDefault) || models[0];
-  if (requestedModel && !selectedModel) throw new Error('所选模型已不可用，请重新选择');
-  if (!selectedModel) throw new Error('当前 Codex 账号没有可用模型');
-  const selectedEffort = requestedEffort
-    ? selectedModel.supportedReasoningEfforts.find((option) => option.reasoningEffort === requestedEffort)?.reasoningEffort
-    : selectedModel.defaultReasoningEffort;
-  if (requestedEffort && !selectedEffort) throw new Error('所选思考程度不受当前模型支持，请重新选择');
-
+  const run = conversationId === undefined ? null : beginHistoryTurn(user, conversationId, revision, sessionId, prompt, attachments);
   let session;
-  if (sessionId) {
-    session = sessions.get(sessionId);
-    if (session && session.ownerId !== user.id) throw new Error('Codex 会话属于其他账户');
-    if (!session) {
-      const ownedConversation = history.find((item) => item.ownerId === user.id && item.threadId === sessionId);
-      if (!ownedConversation) throw new Error('找不到这条账户下的 Codex 会话');
-      session = { threadId: sessionId, ownerId: user.id, busy: false };
-      sessions.set(sessionId, session);
-    }
-  } else session = { threadId: null, ownerId: user.id, busy: false };
-  if (session.busy) throw new Error('当前会话正在处理中，请等待完成');
-  session.busy = true;
-
-  response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
-  response.flushHeaders();
-  const send = (payload) => { if (!response.writableEnded) response.write(`data: ${JSON.stringify(payload)}\n\n`); };
-
+  let ownsSession = false;
+  let failure;
   try {
+    if (run) {
+      await persistHistory();
+      if (!response.destroyed) {
+        openReplyStream(response);
+        attachReplyStream(run, response);
+      }
+    }
+    const models = await getModels();
+    const selectedModel = requestedModel ? models.find((candidate) => candidate.id === requestedModel) : models.find((candidate) => candidate.isDefault) || models[0];
+    if (requestedModel && !selectedModel) throw new Error('所选模型已不可用，请重新选择');
+    if (!selectedModel) throw new Error('当前 Codex 账号没有可用模型');
+    const selectedEffort = requestedEffort
+      ? selectedModel.supportedReasoningEfforts.find((option) => option.reasoningEffort === requestedEffort)?.reasoningEffort
+      : selectedModel.defaultReasoningEffort;
+    if (requestedEffort && !selectedEffort) throw new Error('所选思考程度不受当前模型支持，请重新选择');
+
+    if (sessionId) {
+      session = sessions.get(sessionId);
+      if (session && session.ownerId !== user.id) throw new Error('Codex 会话属于其他账户');
+      if (!session) {
+        const ownedConversation = history.find((item) => item.ownerId === user.id && item.threadId === sessionId);
+        if (!ownedConversation) throw new Error('找不到这条账户下的 Codex 会话');
+        session = { threadId: sessionId, ownerId: user.id, busy: false };
+        sessions.set(sessionId, session);
+      }
+    } else session = { threadId: null, ownerId: user.id, busy: false };
+    if (session.busy) throw new Error('当前会话正在处理中，请等待完成');
+    session.busy = true;
+    ownsSession = true;
+    session.historyTurn = run;
+
+    if (!run && response.destroyed) return;
+    if (!run) openReplyStream(response);
     if (!session.threadId) {
       const started = await rpc('thread/start', { cwd: root, model: selectedModel.model || selectedModel.id, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' });
       session.threadId = started.thread.id;
@@ -515,10 +677,16 @@ async function handleChat(request, response, user) {
     }
 
     const threadId = session.threadId;
-    if (!streams.has(threadId)) streams.set(threadId, new Set());
-    streams.get(threadId).add(response);
-    send({ type: 'session', sessionId: threadId });
-    const closed = new Promise((resolve) => {
+    if (run) {
+      run.conversation.threadId = threadId;
+      await persistHistory();
+    }
+    if (!run) {
+      if (!streams.has(threadId)) streams.set(threadId, new Set());
+      streams.get(threadId).add(response);
+    }
+    sendToThread(threadId, { type: 'session', sessionId: threadId });
+    const finished = run?.finished || new Promise((resolve) => {
       if (response.destroyed) resolve();
       else response.once('close', resolve);
     });
@@ -537,18 +705,48 @@ async function handleChat(request, response, user) {
         input.push({ type: 'text', text: `\n\n用户附加了文件“${String(attachment.name || filename).slice(0, 180)}”，请按需读取：${path.relative(root, filePath)}` });
       }
     }
-    if (response.destroyed) return;
+    if (!run && response.destroyed) return;
     await rpc('turn/start', { threadId, input, model: selectedModel.model || selectedModel.id, effort: selectedEffort });
-    await closed;
-    if (!response.writableEnded && session.turnId) {
+    await finished;
+    if (!run && !response.writableEnded && session.turnId) {
       await rpc('turn/interrupt', { threadId, turnId: session.turnId }, 12000).catch(() => {});
     }
   } catch (error) {
-    if (!response.writableEnded) send({ type: 'error', message: error.message });
+    failure = error;
+    if (run) {
+      run.outcome = { status: 'error', error };
+      for (const client of run.clients) writeStreamEvent(client, { type: 'error', message: error.message });
+      try {
+        await finishHistoryTurn(run, 'error', error);
+        for (const client of run.clients) writeStreamEvent(client, { type: 'done', revision: run.conversation.revision });
+      } finally {
+        for (const client of run.clients) if (!client.destroyed && !client.writableEnded) client.end();
+      }
+    } else if (response.headersSent) {
+      writeStreamEvent(response, { type: 'error', message: error.message });
+    }
+    if (!response.headersSent && !response.destroyed) throw error;
   } finally {
-    session.busy = false;
-    if (session.threadId) streams.get(session.threadId)?.delete(response);
-    if (!response.writableEnded) response.end();
+    try {
+      if (run) {
+        const { status, error } = run.outcome || { status: failure ? 'error' : 'interrupted', error: failure };
+        await finishHistoryTurn(run, status, error);
+      }
+    } catch (error) {
+      console.error('Could not finalize reply history:', error.message);
+    } finally {
+      if (run) historyTurns.delete(run.key);
+      if (ownsSession) {
+        session.busy = false;
+        session.historyTurn = null;
+        if (session.threadId) {
+          const clients = streams.get(session.threadId);
+          clients?.delete(response);
+          if (!clients?.size) streams.delete(session.threadId);
+        }
+      }
+      if (response.headersSent && !response.writableEnded) response.end();
+    }
   }
 }
 
@@ -706,11 +904,19 @@ async function main() {
       }
       if (request.method === 'POST' && url.pathname === '/api/highlight') { await handleHighlight(request, response); return; }
       if (request.method === 'GET' && url.pathname === '/api/conversations') {
+        const conversations = history.filter(conversation => conversation.ownerId === user.id);
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        response.end(JSON.stringify({ conversations: history.filter((conversation) => conversation.ownerId === user.id) }));
+        response.end(JSON.stringify({
+          conversations: conversations.sort((left, right) => right.updatedAt - left.updatedAt),
+          runningConversationIds: conversations.filter(conversation => {
+            const run = historyTurns.get(`${user.id}/${conversation.id}`);
+            return run && !run.ready;
+          }).map(conversation => conversation.id),
+        }));
         return;
       }
       if (request.method === 'POST' && url.pathname === '/api/codex') await handleChat(request, response, user);
+      else if (request.method === 'GET' && url.pathname === '/api/codex/stream') reconnectHistoryTurn(response, user, url.searchParams.get('conversationId'));
       else if (request.method === 'POST' && url.pathname === '/api/codex/stop') await stopTurn(request, response, user);
       else if (request.method === 'POST' && url.pathname === '/api/approval') await handleApproval(request, response, user);
       else if (request.method === 'POST' && url.pathname === '/api/uploads') await handleUpload(request, response, user);
