@@ -1438,12 +1438,12 @@ function renderAttachmentList() {
 }
 
 $('#attach-button').addEventListener('click', () => $('#file-input').click());
-$('#file-input').addEventListener('change', async (event) => {
-  const files = [...event.target.files]; event.target.value = '';
+async function uploadFiles(files) {
+  files = [...files];
   if (!files.length || busy || uploadingCount || historyLoading || !currentUser) return;
   if (selectedAttachments.length + files.length > 5) { $('#hint').textContent = '每条消息最多添加 5 个附件'; return; }
   uploadingCount++;
-  $('#hint').textContent = '正在添加附件…'; setBusy(false);
+  $('#hint').textContent = '正在添加附件…'; $('#hint').classList.remove('error'); setBusy(false);
   try {
     for (const file of files) {
       if (file.size > 20 * 1024 * 1024) throw new Error(`${file.name} 超过 20 MB`);
@@ -1461,6 +1461,80 @@ $('#file-input').addEventListener('change', async (event) => {
     renderAttachmentList();
     setBusy(busy);
   }
+}
+
+$('#file-input').addEventListener('change', (event) => {
+  const files = [...event.target.files]; event.target.value = '';
+  void uploadFiles(files);
+});
+
+let fileDragDepth = 0;
+const fileDropOverlay = $('#file-drop-overlay');
+function hasDraggedFiles(event) {
+  return Array.from(event.dataTransfer?.types || []).includes('Files');
+}
+function updateFileDropOverlay() {
+  const title = $('#file-drop-title');
+  const description = $('#file-drop-description');
+  if (!currentUser) {
+    title.textContent = '登录后即可上传';
+    description.textContent = '登录后可添加图片和文档';
+  } else if (busy || historyLoading) {
+    title.textContent = '等当前回复完成';
+    description.textContent = '完成后就可以添加附件';
+  } else if (uploadingCount) {
+    title.textContent = '正在添加附件';
+    description.textContent = '请稍等片刻';
+  } else {
+    title.textContent = '松开即可上传';
+    description.textContent = '最多添加 5 个文件，每个不超过 20 MB';
+  }
+  fileDropOverlay.hidden = false;
+}
+
+document.addEventListener('dragenter', event => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  fileDragDepth++;
+  updateFileDropOverlay();
+});
+document.addEventListener('dragover', event => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = currentUser && !busy && !uploadingCount && !historyLoading ? 'copy' : 'none';
+  if (fileDropOverlay.hidden) updateFileDropOverlay();
+});
+document.addEventListener('dragleave', event => {
+  if (!hasDraggedFiles(event)) return;
+  fileDragDepth = Math.max(0, fileDragDepth - 1);
+  if (fileDragDepth === 0 || event.relatedTarget === null) {
+    fileDragDepth = 0;
+    fileDropOverlay.hidden = true;
+  }
+});
+document.addEventListener('drop', event => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  fileDragDepth = 0;
+  fileDropOverlay.hidden = true;
+  const files = [...(event.dataTransfer?.files || [])];
+  if (!files.length) return;
+  if (!currentUser) {
+    $('#auth-error').textContent = '登录后即可上传文件。';
+    $('#auth-error').hidden = false;
+    return;
+  }
+  if (busy || historyLoading || uploadingCount) {
+    $('#hint').textContent = uploadingCount ? '附件正在添加，请稍等。' : '回复完成后即可添加附件。';
+    return;
+  }
+  if (selectedAttachments.length + files.length > 5) {
+    $('#hint').textContent = '每条消息最多添加 5 个附件';
+    $('#hint').classList.add('error');
+    return;
+  }
+  if (!workspaceView.hidden) showWorkspacePage(false);
+  void uploadFiles(files);
 });
 
 input.addEventListener('paste', (event) => {
