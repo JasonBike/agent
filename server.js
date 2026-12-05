@@ -193,8 +193,10 @@ async function endThreadStream(threadId, status, error, readTitle = false) {
   const run = sessions.get(threadId)?.historyTurn;
   const responses = run?.clients || streams.get(threadId) || [];
   try {
-    if (readTitle) await publishThreadName(threadId, run);
     await finishHistoryTurn(run, status, error);
+    // Persist the complete answer before the optional thread-title read can
+    // wait on the app-server. A title timeout must never delay reply storage.
+    if (readTitle) await publishThreadName(threadId, run);
     for (const response of responses) {
       if (!response.destroyed && !response.writableEnded) {
         response.end(`data: ${JSON.stringify({ type: 'done', revision: run?.conversation.revision })}\n\n`);
