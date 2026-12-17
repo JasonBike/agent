@@ -418,11 +418,6 @@ async function createAccount(username, password) {
   return { id: randomUUID(), name: username, username, salt, passwordHash, createdAt: Date.now() };
 }
 
-// Prior releases created a separate system login. Keep its data but retire its credentials.
-function retiredAccount(user) {
-  return user.systemAdmin === true && accountName(user) === 'admin';
-}
-
 function adminGrant(user) {
   return path.join(adminDirectory, encodeURIComponent(user.id) + '.role');
 }
@@ -442,8 +437,8 @@ async function manageAdmin(action, username) {
   if (!['grant', 'revoke'].includes(action) || !username) throw new Error('用法：npm run admin -- grant|revoke 用户名');
   const { users } = await readAccounts();
   const name = accountName({ username });
-  const matches = users.filter(user => accountName(user) === name && !retiredAccount(user));
-  if (matches.length !== 1 || !matches[0].id) throw new Error('请指定唯一、已注册且可登录的账号');
+  const matches = users.filter(user => accountName(user) === name);
+  if (matches.length !== 1 || !matches[0].id) throw new Error('请指定唯一且已注册的账号');
   const file = adminGrant(matches[0]);
   if (action === 'grant') {
     await mkdir(adminDirectory, { recursive: true, mode: 0o700 });
@@ -458,8 +453,7 @@ async function loadAuthState() {
   delete process.env.BILU_ADMIN_PASSWORD;
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
   authState = await readAccounts();
-  const retiredIds = new Set(authState.users.filter(retiredAccount).map(user => user.id));
-  authState.sessions = authState.sessions.filter(session => session.expiresAt > Date.now() && !retiredIds.has(session.userId));
+  authState.sessions = authState.sessions.filter(session => session.expiresAt > Date.now());
   if (!requiredRegistrationCode) {
     try { requiredRegistrationCode = (await readFile(registrationCodePath, 'utf8')).trim(); }
     catch (error) {
@@ -488,7 +482,7 @@ function cookieValue(request, name) {
 }
 
 function isAdmin(user) {
-  return Boolean(user?.id && !retiredAccount(user) && existsSync(adminGrant(user)));
+  return Boolean(user?.id && existsSync(adminGrant(user)));
 }
 
 function publicUser(user) {
@@ -542,7 +536,7 @@ async function handleAuth(request, response, pathname) {
     const { username, password } = await readJson(request, 10000);
     const cleanUsername = typeof username === 'string' ? username.trim().normalize('NFKC').toLowerCase() : '';
     const user = authState.users.find(entry => accountName(entry) === cleanUsername);
-    if (!user || retiredAccount(user) || typeof password !== 'string') throw new Error('用户名或密码不正确');
+    if (!user || typeof password !== 'string') throw new Error('用户名或密码不正确');
     const candidate = await scrypt(password, user.salt, 64);
     const saved = Buffer.from(user.passwordHash, 'hex');
     if (candidate.length !== saved.length || !timingSafeEqual(candidate, saved)) throw new Error('用户名或密码不正确');
@@ -775,8 +769,7 @@ function adminOverview(params) {
   if (!Number.isSafeInteger(since) || since < 0 || since > until ||
       !Number.isSafeInteger(offset) || offset < 0) throw new Error('无效的时段或页码');
 
-  const accounts = new Map(authState.users.filter(user => !retiredAccount(user))
-    .map(user => [user.id, user.username || user.email || user.name]));
+  const accounts = new Map(authState.users.map(user => [user.id, user.username || user.email || user.name]));
   if (owner && !accounts.has(owner)) throw new Error('找不到该账号');
   const usage = new Map(historyStore.accountUsage(since, until).map(row => [row.owner, row]));
   const running = new Map();

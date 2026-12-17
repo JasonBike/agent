@@ -55,7 +55,7 @@ Refresh the browser and open **我的空间 → 管理面板**. To revoke access
 
     npm run admin -- revoke tom
 
-The server checks grants in `.data/admins/` by account ID on each dashboard request. The default is no grants. When upgrading, replace the previous dedicated system account with a grant to your regular account. The old system login and its sessions are disabled when the new server starts.
+The server checks grants in `.data/admins/` by account ID on each dashboard request. All accounts, including those named `admin`, follow the same login and permission rules. Dashboard access requires an explicit grant.
 
 ## References
 
