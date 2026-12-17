@@ -32,8 +32,14 @@ const staticFiles = {
   '/workspace': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/bilu.png': ['bilu.png', 'image/png'],
+  '/kitten-meadow.webp': ['kitten-meadow.webp', 'image/webp'],
+  '/moonlit-lake.webp': ['moonlit-lake.webp', 'image/webp'],
+  '/cat-nap.webp': ['cat-nap.webp', 'image/webp'],
 };
 const vendorFiles = {
+  '/vendor/lucide.css': ['lucide-static/font/lucide.css', 'text/css; charset=utf-8'],
+  '/vendor/lucide.woff2': ['lucide-static/font/lucide.woff2', 'font/woff2'],
   '/vendor/katex.min.js': ['katex/dist/katex.min.js', 'text/javascript; charset=utf-8'],
   '/vendor/katex.min.css': ['katex/dist/katex.min.css', 'text/css; charset=utf-8'],
   '/vendor/texmath.js': ['markdown-it-texmath/texmath.js', 'text/javascript; charset=utf-8'],
@@ -47,7 +53,9 @@ const streams = new Map();
 const pendingApprovals = new Map();
 const pendingRpc = new Map();
 const historyTurns = new Map();
+const archiveOperations = new Set();
 let modelCatalogPromise;
+let modelCatalogUpdatedAt = 0;
 let rateLimitsCache = null;
 let rateLimitsCacheAt = 0;
 let rateLimitsRequest = null;
@@ -177,15 +185,17 @@ function finishHistoryTurn(run, status, error) {
   if (!run) return Promise.resolve();
   if (run.saved) return run.saved;
   clearTimeout(run.checkpoint);
-  run.reply.status = ['completed', 'interrupted'].includes(status) ? status : 'error';
-  run.reply.activity = status === 'completed' ? '已完成' : status === 'interrupted' ? '回复未完成' : '回复失败';
-  run.reply.errorDetail = typeof error?.message === 'string' ? error.message.slice(0, 4000) : '';
-  run.reply.meta = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  run.conversation.updatedAt = Date.now();
-  run.conversation.revision++;
-  run.saved = historyWriter.saveFinal(run.conversation).then(() => {
+  run.saved = (async () => {
+    await run.steering?.catch(() => {});
+    run.reply.status = ['completed', 'interrupted'].includes(status) ? status : 'error';
+    run.reply.activity = status === 'completed' ? '已完成' : status === 'interrupted' ? '回复未完成' : '回复失败';
+    run.reply.errorDetail = typeof error?.message === 'string' ? error.message.slice(0, 4000) : '';
+    run.reply.meta = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    run.conversation.updatedAt = Date.now();
+    run.conversation.revision++;
+    await historyWriter.saveFinal(run.conversation);
     run.ready = true;
-  });
+  })();
   return run.saved;
 }
 
@@ -279,6 +289,7 @@ function handleAppServerMessage(message) {
   }
   if (message.method === 'thread/name/updated' && typeof message.params?.threadName === 'string') {
     const run = sessions.get(threadId)?.historyTurn;
+    if (run?.conversation.customTitle) return;
     if (run && message.params.threadName.trim()) run.conversation.title = message.params.threadName.trim().slice(0, 120);
     sendToThread(threadId, { type: 'thread-name', threadId, name: message.params.threadName });
     return;
@@ -335,11 +346,12 @@ async function startAppServer() {
     }
     streams.clear();
   });
-  await rpc('initialize', { clientInfo: { name: 'agentweb', title: 'Codex 助手', version: '1.0.0' } });
+  await rpc('initialize', { clientInfo: { name: 'agentweb', title: '比鲁', version: '1.0.0' } });
   notify('initialized', {});
 }
 
 async function publishThreadName(threadId, run) {
+  if (run?.conversation.customTitle) return;
   try {
     const result = await rpc('thread/read', { threadId, includeTurns: false }, 3000);
     const name = result?.thread?.name;
@@ -552,6 +564,9 @@ function beginHistoryTurn(user, id, revision, threadId, prompt, attachments) {
   if (typeof id !== 'string' || !id || id.length > 100) throw new Error('无效的对话 ID');
   const key = `${user.id}/${id}`;
   let conversation = historyStore.get(user.id, id);
+  if (!conversation && historyStore.wasDeleted(user.id, id)) throw new Error('这条对话已删除，请开启新对话');
+  if (archiveOperations.has(key) || historyStore.hasArchiveJob(user.id, id)) throw new Error('归档状态正在同步，请稍后重试');
+  if (conversation?.archived) throw new Error('请在「我的空间 → 归档目录」恢复会话后继续');
   if (historyTurns.has(key) || historyWriter.hasPending({ ownerId: user.id, id })) {
     throw new Error('这条对话仍在处理中或等待保存，请稍后重试');
   }
@@ -573,7 +588,7 @@ function beginHistoryTurn(user, id, revision, threadId, prompt, attachments) {
   conversation.revision++;
   let resolveFinished;
   const finished = new Promise(resolve => { resolveFinished = resolve; });
-  const run = { key, conversation, reply: assistant, hadThread: Boolean(threadId), parts: new Map(), steps: new Map(), clients: new Set(), finished, resolveFinished };
+  const run = { key, conversation, reply: assistant, hadThread: Boolean(threadId), parts: new Map(), steps: new Map(), steerMessages: [], clients: new Set(), finished, resolveFinished };
   historyTurns.set(key, run);
   return run;
 }
@@ -591,6 +606,7 @@ function reconnectHistoryTurn(response, user, conversationId) {
   if (threadId) writeStreamEvent(response, { type: 'session', sessionId: threadId });
   const turnId = sessions.get(threadId)?.turnId;
   if (turnId) writeStreamEvent(response, { type: 'event', event: { type: 'turn.started', turnId } });
+  for (const message of run.steerMessages) writeStreamEvent(response, { type: 'steer', message });
   for (const payload of run.steps.values()) writeStreamEvent(response, payload);
   if (run.outcome) {
     const { status, error } = run.outcome;
@@ -606,7 +622,9 @@ function reconnectHistoryTurn(response, user, conversationId) {
 }
 
 async function getModels() {
+  if (modelCatalogUpdatedAt && Date.now() - modelCatalogUpdatedAt > 60_000) modelCatalogPromise = null;
   if (!modelCatalogPromise) {
+    modelCatalogUpdatedAt = 0;
     modelCatalogPromise = (async () => {
       const models = [];
       let cursor;
@@ -615,6 +633,7 @@ async function getModels() {
         models.push(...(page.data || []));
         cursor = page.nextCursor || null;
       } while (cursor);
+      modelCatalogUpdatedAt = Date.now();
       return models.map((model) => ({
         id: model.id,
         model: model.model,
@@ -817,6 +836,122 @@ async function stopTurn(request, response, user) {
   response.end(JSON.stringify({ ok: true }));
 }
 
+async function steerTurn(request, response, user) {
+  const { threadId, turnId, prompt } = await readJson(request, 100_000);
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) throw new Error('请输入不超过 12000 字的补充内容');
+  const session = sessions.get(threadId);
+  const run = session?.historyTurn;
+  if (session?.ownerId !== user.id || !run) throw new Error('找不到当前任务');
+  if (!turnId || session.turnId !== turnId || run.outcome || run.saved || run.steering) {
+    response.writeHead(409, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: '这一轮已结束或正在接收补充，请稍后重试。' }));
+    return;
+  }
+  const message = { role: 'user', text: prompt.trim(), attachments: [], createdAt: Date.now(), steerId: randomUUID() };
+  run.steering = rpc('turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text: message.text }] }, 10000)
+    .then(() => {
+      run.conversation.messages.splice(-1, 0, message);
+      run.steerMessages.push(message);
+      sendToThread(threadId, { type: 'steer', message });
+      scheduleHistoryCheckpoint(run);
+    });
+  try {
+    await run.steering;
+    response.writeHead(204).end();
+  } finally {
+    run.steering = null;
+  }
+}
+
+async function readNativeArchive(threadId) {
+  const { thread } = await rpc('thread/read', { threadId, includeTurns: false }, 8000);
+  if (!thread?.path) throw new Error('Codex 找不到可归档的会话记录');
+  return { archived: path.basename(path.dirname(thread.path)) === 'archived_sessions', active: thread.status?.type === 'active' };
+}
+
+async function archiveConversation(owner, id, archived) {
+  const key = `${owner}/${id}`;
+  if (archiveOperations.has(key) || historyTurns.has(key) || historyWriter.hasPending({ ownerId: owner, id })) return { busy: true };
+  archiveOperations.add(key);
+  try {
+    const row = await historyWriter.enqueue(() => historyStore.conversationSummary(owner, id));
+    if (!row) return null;
+    if (row.locked) return { locked: true };
+    if (row.threadId) {
+      if (sessions.get(row.threadId)?.busy) return { busy: true };
+      const native = await readNativeArchive(row.threadId);
+      if (native.archived !== archived) {
+        if (native.active) return { busy: true };
+        await historyWriter.enqueue(() => historyStore.stageArchive(owner, id, archived));
+        try {
+          await rpc(archived ? 'thread/archive' : 'thread/unarchive', { threadId: row.threadId }, 20000);
+        } catch (error) {
+          const confirmed = await readNativeArchive(row.threadId).catch(() => null);
+          if (confirmed?.archived !== archived) {
+            if (confirmed && !error.message.startsWith('Codex request timed out:')) {
+              await historyWriter.enqueue(() => historyStore.clearArchive(owner, id));
+            }
+            throw error;
+          }
+        }
+      }
+    }
+    return await historyWriter.enqueue(() => historyStore.manage(owner, id, { archived }));
+  } finally {
+    archiveOperations.delete(key);
+  }
+}
+
+async function manageConversation(request, response, user, id) {
+  const remove = request.method === 'DELETE';
+  const change = remove ? { remove: true } : {};
+  if (!remove) {
+    const body = await readJson(request, 4000);
+    const keys = Object.keys(body || {});
+    if (keys.length !== 1) throw new Error('请选择一项会话操作');
+    const [key] = keys;
+    const value = body[key];
+    if (key === 'title' && typeof value === 'string' && value.trim() && value.trim().length <= 120) change.title = value.trim();
+    else if (['pinned', 'archived', 'locked'].includes(key) && typeof value === 'boolean') change[key] = value;
+    else if (key === 'shared' && typeof value === 'boolean') {
+      if (value) change.shareToken = randomBytes(24).toString('base64url');
+      else change.revokeShare = true;
+    } else throw new Error('无效的会话操作');
+  }
+  let result;
+  if (change.archived !== undefined) result = await archiveConversation(user.id, id, change.archived);
+  else {
+    result = await historyWriter.enqueue(() => {
+      const key = `${user.id}/${id}`;
+      if (archiveOperations.has(key) || historyStore.hasArchiveJob(user.id, id) || historyTurns.has(key)
+          || historyWriter.hasPending({ ownerId: user.id, id })) return { busy: true };
+      return historyStore.manage(user.id, id, change);
+    });
+  }
+  const error = !result ? '找不到这条对话' : result.locked ? '请先解锁这条对话' : result.busy ? '请等当前回复保存后再操作' : '';
+  response.writeHead(!result ? 404 : error ? 409 : 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  response.end(JSON.stringify(error ? { error } : result));
+}
+
+function serveSharedConversation(response, token) {
+  const shared = /^[a-zA-Z0-9_-]{32}$/.test(token) ? historyStore.shared(token) : null;
+  const escape = (text) => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+  const title = shared ? escape(shared.title) : '分享已撤销或链接无效';
+  const transcript = shared?.messages.map(({ role, text }) =>
+    `<article class="${role === 'user' ? 'question' : 'reply'}"><h2>${role === 'user' ? '用户' : '比鲁'}</h2><p>${escape(text)}</p></article>`).join('') || '';
+  response.writeHead(shared ? 200 : 404, {
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow',
+    'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'",
+  });
+  response.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>${title} · 比鲁</title><link rel="icon" href="/bilu.png"><link rel="stylesheet" href="/style.css">
+    <body class="shared-page"><main>
+      <header><span class="wordmark"><img src="/bilu.png" alt="">比鲁</span>只读分享</header>
+      <h1>${title}</h1>${transcript}
+    </main></body></html>`);
+}
+
 async function handleApproval(request, response, user) {
   const { requestId, decision } = await readJson(request);
   const approval = pendingApprovals.get(String(requestId));
@@ -903,6 +1038,11 @@ async function main() {
   historyStore = await openHistoryStore(dataDirectory);
   historyWriter = await openHistoryWriter(dataDirectory, historyStore);
   await startAppServer();
+  for (const { owner, id, archived } of historyStore.pendingArchives()) {
+    void archiveConversation(owner, id, Boolean(archived)).catch(error => {
+      console.error('Could not finish pending archive:', error.message);
+    });
+  }
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, `http://127.0.0.1:${port}`);
     if (request.method === 'GET' && staticFiles[url.pathname]) {
@@ -931,6 +1071,10 @@ async function main() {
       return;
     }
     try {
+      if (request.method === 'GET' && url.pathname.startsWith('/share/')) {
+        serveSharedConversation(response, url.pathname.slice('/share/'.length));
+        return;
+      }
       if (await handleAuth(request, response, url.pathname)) return;
       const user = authenticatedUser(request);
       if (!user && url.pathname.startsWith('/api/')) {
@@ -940,8 +1084,9 @@ async function main() {
       }
       if (request.method === 'GET' && url.pathname === '/api/models') {
         try {
+          const models = await getModels();
           response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-          response.end(JSON.stringify({ models: await getModels() }));
+          response.end(JSON.stringify({ models }));
         } catch (error) {
           response.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
           response.end(JSON.stringify({ error: `读取 Codex 模型失败：${error.message}` }));
@@ -965,7 +1110,7 @@ async function main() {
         const requestedOffset = Number(url.searchParams.get('offset'));
         const offset = Number.isSafeInteger(requestedOffset) && requestedOffset > 0 ? requestedOffset : 0;
         const limit = 30;
-        const page = historyStore.list(user.id, query, limit + 1, offset);
+        const page = historyStore.list(user.id, query, limit + 1, offset, url.searchParams.get('archived') === '1');
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         response.end(JSON.stringify({
           conversations: page.slice(0, limit),
@@ -991,7 +1136,11 @@ async function main() {
         response.end(JSON.stringify(data));
         return;
       }
-      if (request.method === 'POST' && url.pathname === '/api/codex') await handleChat(request, response, user);
+      const settingsPath = url.pathname.match(/^\/api\/conversations\/([^/]+)\/settings$/);
+      if (settingsPath && ['PATCH', 'DELETE'].includes(request.method)) {
+        await manageConversation(request, response, user, decodeURIComponent(settingsPath[1]));
+      } else if (request.method === 'POST' && url.pathname === '/api/codex') await handleChat(request, response, user);
+      else if (request.method === 'POST' && url.pathname === '/api/codex/steer') await steerTurn(request, response, user);
       else if (request.method === 'GET' && url.pathname === '/api/codex/stream') reconnectHistoryTurn(response, user, url.searchParams.get('conversationId'));
       else if (request.method === 'POST' && url.pathname === '/api/codex/stop') await stopTurn(request, response, user);
       else if (request.method === 'POST' && url.pathname === '/api/approval') await handleApproval(request, response, user);

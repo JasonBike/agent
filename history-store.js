@@ -10,6 +10,7 @@ const schema = `
   PRAGMA busy_timeout = 5000;
   PRAGMA cache_size = -8192;
   PRAGMA temp_store = FILE;
+  PRAGMA foreign_keys = ON;
 
   CREATE TABLE IF NOT EXISTS conversations (
     row_id INTEGER PRIMARY KEY,
@@ -27,6 +28,22 @@ const schema = `
   CREATE INDEX IF NOT EXISTS conversation_list ON conversations(owner, updated DESC, id DESC);
   CREATE INDEX IF NOT EXISTS conversation_thread ON conversations(thread);
   CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(owner UNINDEXED, content, tokenize='trigram');
+  CREATE TABLE IF NOT EXISTS conversation_settings (
+    conversation INTEGER PRIMARY KEY REFERENCES conversations(row_id) ON DELETE CASCADE,
+    title TEXT, pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
+    locked INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS conversation_shares (
+    conversation INTEGER PRIMARY KEY REFERENCES conversations(row_id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE, snapshot TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS conversation_archive_jobs (
+    conversation INTEGER PRIMARY KEY REFERENCES conversations(row_id) ON DELETE CASCADE,
+    archived INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS deleted_conversations (
+    owner TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (owner, id)
+  );
 
   CREATE TABLE IF NOT EXISTS account_stats (
     owner TEXT PRIMARY KEY, conversations INTEGER NOT NULL, prompts INTEGER NOT NULL,
@@ -74,8 +91,34 @@ export async function openHistoryStore(dataDirectory) {
   // keep the Node event loop blocked for the entire SQLite wait.
   db.exec('PRAGMA busy_timeout = 100');
 
-  const find = db.prepare('SELECT owner, id, thread, title, created, updated, revision, messages FROM conversations WHERE owner = ? AND id = ?');
-  const findStats = db.prepare('SELECT row_id, revision, stats FROM conversations WHERE owner = ? AND id = ?');
+  const metadata = `COALESCE(p.title, c.title) AS title, p.title IS NOT NULL AS customTitle,
+    COALESCE(p.pinned, 0) AS pinned, COALESCE(p.archived, 0) AS archived, COALESCE(p.locked, 0) AS locked,
+    h.token AS shareToken`;
+  const settingsJoin = `LEFT JOIN conversation_settings p ON p.conversation = c.row_id
+    LEFT JOIN conversation_shares h ON h.conversation = c.row_id`;
+  const find = db.prepare(`SELECT c.row_id, c.owner, c.id, c.thread AS threadId, c.created AS createdAt,
+    c.updated AS updatedAt, c.revision, c.messages, c.stats, ${metadata}
+    FROM conversations c ${settingsJoin} WHERE c.owner = ? AND c.id = ?`);
+  const findStats = db.prepare(`SELECT c.row_id, c.revision, c.stats, p.title AS customTitle FROM conversations c
+    LEFT JOIN conversation_settings p ON p.conversation = c.row_id WHERE c.owner = ? AND c.id = ?`);
+  const wasDeleted = db.prepare('SELECT 1 FROM deleted_conversations WHERE owner = ? AND id = ?');
+  const markDeleted = db.prepare('INSERT INTO deleted_conversations VALUES (?, ?)');
+  const remove = db.prepare('DELETE FROM conversations WHERE row_id = ?');
+  const changeSettings = db.prepare(`INSERT INTO conversation_settings VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(conversation) DO UPDATE SET title=excluded.title, pinned=excluded.pinned,
+    archived=excluded.archived, locked=excluded.locked`);
+  const createShare = db.prepare('INSERT INTO conversation_shares VALUES (?, ?, ?)');
+  const removeShare = db.prepare('DELETE FROM conversation_shares WHERE conversation = ?');
+  const findShare = db.prepare('SELECT snapshot FROM conversation_shares WHERE token = ?');
+  const stageArchive = db.prepare(`INSERT INTO conversation_archive_jobs
+    SELECT row_id, ? FROM conversations WHERE owner = ? AND id = ?
+    ON CONFLICT(conversation) DO UPDATE SET archived=excluded.archived`);
+  const clearArchive = db.prepare(`DELETE FROM conversation_archive_jobs
+    WHERE conversation = (SELECT row_id FROM conversations WHERE owner = ? AND id = ?)`);
+  const archiveJob = db.prepare(`SELECT 1 FROM conversation_archive_jobs j JOIN conversations c ON c.row_id=j.conversation
+    WHERE c.owner=? AND c.id=?`);
+  const archiveJobs = db.prepare(`SELECT c.owner, c.id, j.archived FROM conversation_archive_jobs j
+    JOIN conversations c ON c.row_id=j.conversation`);
   const insert = db.prepare('INSERT INTO conversations (owner, id, thread, title, created, updated, revision, messages, stats) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const update = db.prepare('UPDATE conversations SET thread=?, title=?, created=?, updated=?, revision=?, messages=?, stats=? WHERE row_id=?');
   const searchDelete = db.prepare('DELETE FROM search_index WHERE rowid = ?');
@@ -127,6 +170,7 @@ export async function openHistoryStore(dataDirectory) {
   function writeConversation(conversation, indexText, recover) {
     const { id, threadId, title, createdAt, updatedAt, revision, messages } = conversation;
     const owner = conversation.ownerId || '';
+    if (wasDeleted.get(owner, id)) return;
     const previous = findStats.get(owner, id);
     if (recover && previous && previous.revision >= revision) return;
     const stats = contributions(messages);
@@ -139,30 +183,40 @@ export async function openHistoryStore(dataDirectory) {
       update.run(...values, rowId);
       if (indexText) searchDelete.run(rowId);
     } else rowId = insert.run(owner, id, ...values).lastInsertRowid;
-    if (indexText) {
-      const searchText = [title, ...messages.flatMap(message => [message.text, ...(message.attachments || []).map(file => file.name)])]
-        .join('\n').toLowerCase();
-      searchInsert.run(rowId, owner, searchText);
-    }
+    if (indexText) indexConversation(rowId, owner, previous?.customTitle || title, messages);
+  }
+
+  function indexConversation(rowId, owner, title, messages) {
+    const text = [title, ...messages.flatMap(message => [message.text, ...(message.attachments || []).map(file => file.name)])]
+      .join('\n').toLowerCase();
+    searchInsert.run(rowId, owner, text);
   }
 
   function transaction(work) {
     db.exec('BEGIN IMMEDIATE');
     try {
-      work();
+      const result = work();
       db.exec('COMMIT');
+      return result;
     } catch (error) {
       db.exec('ROLLBACK');
       throw error;
     }
   }
 
-  const listColumns = 'c.id, c.thread AS threadId, c.title, c.created AS createdAt, c.updated AS updatedAt, c.revision';
-  const listPage = db.prepare(`SELECT ${listColumns} FROM conversations c WHERE c.owner=? ORDER BY c.updated DESC, c.id DESC LIMIT ? OFFSET ?`);
+  const listColumns = `c.id, c.thread AS threadId, c.created AS createdAt, c.updated AS updatedAt, c.revision, ${metadata}`;
+  const findSummary = db.prepare(`SELECT ${listColumns} FROM conversations c ${settingsJoin} WHERE c.owner=? AND c.id=?`);
+  const pageOrder = 'AND COALESCE(p.archived, 0)=? ORDER BY pinned DESC, c.updated DESC, c.id DESC LIMIT ? OFFSET ?';
+  const listPage = db.prepare(`SELECT ${listColumns} FROM conversations c ${settingsJoin} WHERE c.owner=? ${pageOrder}`);
   const searchPage = db.prepare(`SELECT ${listColumns} FROM search_index JOIN conversations c ON c.row_id=search_index.rowid
-    WHERE search_index MATCH ? AND c.owner=? ORDER BY c.updated DESC, c.id DESC LIMIT ? OFFSET ?`);
+    ${settingsJoin} WHERE search_index MATCH ? AND c.owner=? ${pageOrder}`);
   const shortSearchPage = db.prepare(`SELECT ${listColumns} FROM conversations c JOIN search_index s ON s.rowid=c.row_id
-    WHERE c.owner=? AND instr(s.content,?)>0 ORDER BY c.updated DESC, c.id DESC LIMIT ? OFFSET ?`);
+    ${settingsJoin} WHERE c.owner=? AND instr(s.content,?)>0 ${pageOrder}`);
+
+  function summaryOf(row) {
+    const { row_id, owner, messages, stats, ...summary } = row;
+    return summary;
+  }
 
   return {
     save(conversations, { indexText = true, recover = false } = {}) {
@@ -171,16 +225,55 @@ export async function openHistoryStore(dataDirectory) {
     get(ownerId, id) {
       const row = find.get(ownerId, id);
       if (!row) return null;
-      return { id: row.id, ownerId: row.owner || null, threadId: row.thread, title: row.title,
-        createdAt: row.created, updatedAt: row.updated, revision: row.revision, messages: JSON.parse(row.messages) };
+      return { ...summaryOf(row), ownerId: row.owner || null, messages: JSON.parse(row.messages) };
     },
-    list(owner, query, limit, offset) {
-      if (!query) return listPage.all(owner, limit, offset);
+    conversationSummary(owner, id) { return findSummary.get(owner, id); },
+    stageArchive(owner, id, archived) { stageArchive.run(Number(archived), owner, id); },
+    clearArchive(owner, id) { clearArchive.run(owner, id); },
+    hasArchiveJob(owner, id) { return Boolean(archiveJob.get(owner, id)); },
+    pendingArchives() { return archiveJobs.all(); },
+    list(owner, query, limit, offset, archived = false) {
+      const page = [Number(archived), limit, offset];
+      if (!query) return listPage.all(owner, ...page);
       const normalized = query.toLowerCase();
-      if ([...normalized].length < 3) return shortSearchPage.all(owner, normalized, limit, offset);
+      if ([...normalized].length < 3) return shortSearchPage.all(owner, normalized, ...page);
       const phrase = '"' + normalized.replaceAll('"', '""') + '"';
-      return searchPage.all(phrase, owner, limit, offset);
+      return searchPage.all(phrase, owner, ...page);
     },
+    manage(owner, id, change) {
+      return transaction(() => {
+        const row = find.get(owner, id);
+        if (!row) return null;
+        if (row.locked && (change.title !== undefined || change.archived !== undefined || change.remove)) {
+          return { locked: true };
+        }
+        if (change.remove) {
+          markDeleted.run(owner, id);
+          searchDelete.run(row.row_id);
+          updateContributions(owner, JSON.parse(row.stats), null);
+          remove.run(row.row_id);
+          return { removed: true };
+        }
+        changeSettings.run(row.row_id, change.title ?? (row.customTitle ? row.title : null),
+          Number(change.pinned ?? row.pinned), Number(change.archived ?? row.archived), Number(change.locked ?? row.locked));
+        if (change.title !== undefined) {
+          searchDelete.run(row.row_id);
+          indexConversation(row.row_id, owner, change.title, JSON.parse(row.messages));
+        }
+        if (change.archived !== undefined) clearArchive.run(owner, id);
+        if (change.shareToken && !row.shareToken) {
+          const messages = JSON.parse(row.messages).filter(message => message.text)
+            .map(({ role, text }) => ({ role, text }));
+          createShare.run(row.row_id, change.shareToken, JSON.stringify({ title: row.title, messages }));
+        } else if (change.revokeShare) removeShare.run(row.row_id);
+        return { conversation: summaryOf(find.get(owner, id)) };
+      });
+    },
+    shared(token) {
+      const row = findShare.get(token);
+      return row ? JSON.parse(row.snapshot) : null;
+    },
+    wasDeleted(owner, id) { return Boolean(wasDeleted.get(owner, id)); },
     ownsThread(owner, thread) {
       return Boolean(ownedThread.get(owner, thread));
     },

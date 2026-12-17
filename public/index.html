@@ -1,70 +1,216 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="mint">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Codex 助手</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/vendor/katex.min.css"><link rel="stylesheet" href="/vendor/texmath.css"><link rel="stylesheet" href="/vendor/github-dark.min.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>比鲁</title>
+  <script>
+    // Use the saved palette before the first paint.
+    try {
+      document.documentElement.dataset.theme = localStorage.getItem('bilu:theme') || 'mint';
+    } catch { /* The default theme works without browser storage. */ }
+  </script>
+  <link rel="icon" type="image/png" href="/bilu.png">
+  <link rel="stylesheet" href="/vendor/lucide.css">
+  <link rel="stylesheet" href="/vendor/katex.min.css">
+  <link rel="stylesheet" href="/vendor/texmath.css">
+  <link rel="stylesheet" href="/vendor/github-dark.min.css">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<section class="auth-screen" id="auth-screen" hidden>
-  <div class="auth-art">
-    <div class="auth-brand"><span class="auth-brand-mark">✳</span><span>Codex 助手</span></div>
-    <div class="auth-message"><span class="auth-kicker">你的灵感，从这里开始</span><h1>让想法，<br>一步步成为现实。</h1><p>和 Codex 一起写作、整理资料、规划生活。把每个灵感，都慢慢变成看得见的成果。</p></div>
-    <div class="auth-bottom"><span class="auth-orbit">✳</span><span>你的专属空间<br><small>写作 · 规划 · 灵感</small></span></div>
-  </div>
-  <div class="auth-main"><div class="auth-card">
-    <div class="auth-tabs"><button type="button" class="auth-tab active" data-auth-mode="login">登录</button><button type="button" class="auth-tab" data-auth-mode="register">创建账户</button></div>
-    <div class="auth-title"><span id="auth-eyebrow">账户登录</span><h2 id="auth-heading">欢迎回来</h2><p id="auth-subtitle">登录后继续你的对话与工作。</p></div>
+<section class="auth-screen" id="auth-screen" aria-labelledby="auth-heading" hidden>
+  <div class="wordmark auth-brand"><img src="/bilu.png" alt="">比鲁</div>
+  <button type="button" class="theme-trigger auth-theme" aria-haspopup="dialog" aria-controls="theme-dialog">
+    <i class="icon-palette" aria-hidden="true"></i>换肤
+  </button>
+  <div class="auth-card">
+    <img class="napping-cat" src="/cat-nap.webp" width="150" height="100" alt="">
+    <h1 id="auth-heading">欢迎回来</h1>
+    <p id="auth-subtitle">登录比鲁，继续你的对话</p>
     <form id="auth-form" class="auth-form">
-      <label><span>用户名</span><input id="auth-username" name="username" autocomplete="username" minlength="2" maxlength="32" placeholder="汉字、字母或数字" required></label>
-      <label><span>密码</span><input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="200" placeholder="至少 8 位" required></label>
-      <label id="auth-code-row" hidden><span>邀请码</span><input id="auth-code" name="registrationCode" type="password" autocomplete="off" maxlength="200" placeholder="请输入邀请码"></label>
+      <div class="field">
+        <label for="auth-username">用户名</label>
+        <div class="input-box">
+          <i class="icon-user-round" aria-hidden="true"></i>
+          <input id="auth-username" name="username" autocomplete="username" minlength="2" maxlength="32" placeholder="请输入用户名" required>
+        </div>
+      </div>
+      <div class="field">
+        <label for="auth-password">密码</label>
+        <div class="input-box">
+          <i class="icon-lock-keyhole" aria-hidden="true"></i>
+          <input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="200" placeholder="请输入密码" required>
+          <button id="password-visibility" class="tool-button" aria-label="显示密码" type="button"><i class="icon-eye" aria-hidden="true"></i></button>
+        </div>
+      </div>
+      <div class="field" id="auth-code-row" hidden>
+        <label for="auth-code">邀请码</label>
+        <div class="input-box">
+          <i class="icon-key-round" aria-hidden="true"></i>
+          <input id="auth-code" name="registrationCode" type="password" autocomplete="off" maxlength="200" placeholder="请输入邀请码">
+        </div>
+      </div>
       <p class="auth-error" id="auth-error" role="alert" hidden></p>
-      <button class="auth-submit" id="auth-submit" type="submit">登录</button>
+      <button class="primary auth-submit" id="auth-submit" type="submit"><span>登录</span><i class="icon-arrow-right" aria-hidden="true"></i></button>
     </form>
-    <p class="auth-privacy"><span>✳</span> 你的对话会保存在账户中，方便随时继续。</p>
-  </div></div>
+    <p class="auth-switch" id="show-register">还没有账户？<button type="button" data-auth-mode="register">创建账户</button></p>
+    <p class="auth-switch" id="show-login" hidden>已有账户？<button type="button" data-auth-mode="login">返回登录</button></p>
+  </div>
 </section>
-<div class="app auth-locked" id="app">
-  <aside class="sidebar" id="sidebar">
-    <div class="brand"><div class="brand-mark">✳</div><span>Codex 助手</span><button class="icon-button sidebar-close" aria-label="关闭侧栏" id="close-sidebar">×</button></div>
-    <button class="new-chat" id="new-chat"><span>＋</span> 开启新对话 <kbd>⌘ K</kbd></button>
-    <button class="nav-item workspace-link" id="nav-home" type="button"><span class="nav-icon" aria-hidden="true">◫</span> 我的空间</button>
-    <div class="sidebar-section recent-label">最近的对话</div>
-    <input id="history-search" class="history-search" type="search" aria-label="搜索历史对话" placeholder="搜索历史对话">
-    <div id="history" class="recent-history"></div>
-    <button id="history-save-status" class="history-save-status" type="button" hidden>回复详情未同步 · 重试</button>
-    <div class="sidebar-bottom"><div class="profile-avatar" id="profile-avatar">C</div><div class="profile-text"><strong id="profile-name">我的空间</strong><small id="profile-email">已登录</small></div><div class="account-menu-wrap"><button class="account-menu-button" id="account-menu-button" type="button" aria-label="账户菜单" aria-expanded="false">···</button><div class="account-menu" id="account-menu" hidden><button id="logout" type="button">退出登录</button></div></div></div>
-  </aside>
-  <main class="main">
-    <header class="topbar"><div class="top-left"><button class="icon-button menu" id="open-sidebar" aria-label="打开侧栏">☰</button><button class="crumb workspace-link" id="open-workspace" type="button">我的空间</button><span class="slash" id="chat-title-divider">/</span><span id="chat-title">新对话</span></div><div class="top-right"><details class="usage-details" id="usage-details" hidden><summary class="usage-summary" aria-label="查看 Codex 使用额度"><span>5 小时</span><strong id="usage-five-summary">—</strong><i></i><span>本周</span><strong id="usage-week-summary">—</strong></summary><div class="usage-popover"><div class="usage-popover-head"><strong>Codex 使用额度</strong><button class="usage-refresh" id="usage-refresh" type="button" title="刷新额度" aria-label="刷新额度">↻</button></div><div class="usage-window"><div class="usage-window-head"><span>5 小时</span><strong id="usage-five-label">读取中</strong></div><div class="usage-progress"><span id="usage-five-progress"></span></div><small id="usage-five-reset">正在获取额度信息</small></div><div class="usage-window"><div class="usage-window-head"><span>本周</span><strong id="usage-week-label">读取中</strong></div><div class="usage-progress"><span id="usage-week-progress"></span></div><small id="usage-week-reset">正在获取额度信息</small></div><p class="usage-updated" id="usage-updated">每分钟自动更新</p></div></details><button class="icon-button" id="reset" aria-label="新对话" title="新对话">＋</button></div></header>
-    <section class="chat-view" id="chat-view">
-    <div class="chat-scroll" id="chat-scroll"><div class="conversation" id="conversation">
-      <section class="welcome" id="welcome">
-        <div class="welcome-mark" aria-hidden="true"><span>✳</span></div>
-        <h1>你好，今天想做点什么？</h1>
-        <p class="welcome-copy">输入你的问题，也可以添加文件或截图。</p>
-        <button class="welcome-history workspace-link" id="welcome-history" type="button">查找历史对话 <span aria-hidden="true">›</span></button>
-      </section>
-      <div id="messages" aria-live="polite"></div>
-    </div></div>
-    <div class="composer-area"><div class="composer-wrap"><form class="composer" id="form"><textarea id="input" rows="1" placeholder="和 Codex 聊聊你想做的事…" maxlength="12000" aria-label="输入消息"></textarea><div class="attachment-row" id="attachment-row" hidden></div><div class="composer-bottom"><div class="composer-left"><button class="attach-button" id="attach-button" type="button" aria-label="添加文件或截图" title="添加文件或截图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.1 12.2 20a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></button><input id="file-input" type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.odt,.ods,.odp,.txt,.md,.markdown,.json,.csv,.tsv,.yaml,.yml,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.java,.sql,.log,.toml,.sh,.rs,.swift"><div class="model-controls"><label class="model-picker"><span>模型</span><select id="model-select" aria-label="选择模型" disabled><option>加载中…</option></select></label><label class="model-picker effort-picker"><span>思考程度</span><select id="effort-select" aria-label="选择思考程度" disabled></select></label></div></div><div class="composer-actions"><span id="hint" role="status">Enter 发送 · Shift + Enter 换行</span><button class="send" type="submit" id="send" aria-label="发送消息">↑</button><button class="stop hidden" type="button" id="stop" aria-label="停止生成">■</button></div></div></form></div></div>
-    </section>
 
+<div class="app auth-locked" id="app">
+  <aside class="sidebar" id="sidebar" aria-label="会话侧栏">
+    <header class="sidebar-head">
+      <div class="wordmark"><img src="/bilu.png" alt="">比鲁</div>
+      <button class="tool-button" aria-label="收起侧栏" title="收起侧栏" id="close-sidebar"><i class="icon-panel-left-close" aria-hidden="true"></i></button>
+    </header>
+    <button class="new-chat" id="new-chat"><i class="icon-square-pen" aria-hidden="true"></i>新对话<kbd>⌘ K</kbd></button>
+    <label class="search-box">
+      <i class="icon-search" aria-hidden="true"></i>
+      <input id="history-search" type="search" aria-label="搜索历史对话" placeholder="搜索对话">
+    </label>
+    <div id="history" class="recent-history" aria-label="历史对话"></div>
+    <button id="history-save-status" class="history-save-status" type="button" hidden>回复详情未同步 · 重试</button>
+    <div class="sidebar-bottom">
+      <button id="nav-home" type="button" title="查看我的空间">
+        <span class="profile-avatar" id="profile-avatar"></span>
+        <span class="profile-text"><strong>我的空间</strong><span id="profile-name"></span></span>
+      </button>
+      <div class="account-menu-wrap">
+        <button class="tool-button" id="account-menu-button" type="button" aria-label="账户菜单" aria-expanded="false" aria-controls="account-menu">
+          <i class="icon-ellipsis" aria-hidden="true"></i>
+        </button>
+        <div class="account-menu popover" id="account-menu" hidden>
+          <button id="logout" type="button"><i class="icon-log-out" aria-hidden="true"></i>退出登录</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+  <button type="button" class="sidebar-scrim" aria-label="关闭侧栏" tabindex="-1" hidden></button>
+  <main class="main">
+    <header class="topbar">
+      <div class="top-left">
+        <button class="tool-button" id="open-sidebar" aria-label="打开侧栏" title="打开侧栏" aria-controls="sidebar"><i class="icon-panel-left-open" aria-hidden="true"></i></button>
+        <span id="chat-title">新对话</span>
+      </div>
+      <div class="top-right">
+        <button type="button" class="theme-trigger" aria-label="切换皮肤" title="切换皮肤" aria-haspopup="dialog" aria-controls="theme-dialog">
+          <i class="icon-palette" aria-hidden="true"></i><span>换肤</span>
+        </button>
+        <details class="usage-details" id="usage-details" hidden>
+          <summary class="usage-summary" aria-label="查看 Codex 剩余额度">
+            <i class="icon-gauge" aria-hidden="true"></i>
+            <span>5 小时 <strong id="usage-five-summary">—</strong></span>
+            <span>本周 <strong id="usage-week-summary">—</strong></span>
+            <i class="icon-chevron-down" aria-hidden="true"></i>
+          </summary>
+          <div class="usage-popover popover">
+            <div class="usage-popover-head">
+              <strong>Codex 剩余额度</strong>
+              <button class="tool-button" id="usage-refresh" type="button" title="刷新额度" aria-label="刷新额度"><i class="icon-refresh-cw" aria-hidden="true"></i></button>
+            </div>
+            <div class="usage-window">
+              <div class="usage-window-head"><span>5 小时</span><strong id="usage-five-label">读取中</strong></div>
+              <div class="usage-progress"><span id="usage-five-progress"></span></div>
+              <small id="usage-five-reset"></small>
+            </div>
+            <div class="usage-window">
+              <div class="usage-window-head"><span>本周</span><strong id="usage-week-label">读取中</strong></div>
+              <div class="usage-progress"><span id="usage-week-progress"></span></div>
+              <small id="usage-week-reset"></small>
+            </div>
+            <p class="usage-updated" id="usage-updated">每分钟自动更新</p>
+          </div>
+        </details>
+        <button class="tool-button" id="reset" aria-label="新对话" title="新对话"><i class="icon-square-pen" aria-hidden="true"></i></button>
+      </div>
+    </header>
+    <section class="chat-view" id="chat-view" aria-label="对话">
+      <div class="chat-scroll" id="chat-scroll" tabindex="-1">
+        <div class="conversation" id="conversation">
+          <section class="welcome" id="welcome">
+            <div class="welcome-mascot" aria-hidden="true">
+              <i class="icon-paw-print"></i>
+              <img src="/bilu.png" class="welcome-mark" alt="">
+              <i class="icon-paw-print"></i>
+            </div>
+            <h1>喵，今天想聊点什么？</h1>
+          </section>
+          <div id="messages" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="composer-area">
+        <button class="new-content" id="new-content" type="button" aria-label="有新内容，跳到最新消息" hidden>
+          有新内容 <i class="icon-arrow-down" aria-hidden="true"></i>
+        </button>
+        <form class="composer" id="form">
+          <div class="attachment-row" id="attachment-row" hidden></div>
+          <textarea id="input" rows="3" placeholder="输入消息，或拖入文件和图片…" maxlength="12000" aria-label="输入消息"></textarea>
+          <div class="composer-bottom">
+            <button class="tool-button attach-button" id="attach-button" type="button" aria-label="添加文件或截图" title="添加文件或截图">
+              <i class="icon-paperclip" aria-hidden="true"></i>
+            </button>
+            <input id="file-input" type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.odt,.ods,.odp,.txt,.md,.markdown,.json,.csv,.tsv,.yaml,.yml,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.java,.sql,.log,.toml,.sh,.rs,.swift">
+            <div class="model-controls">
+              <select id="model-select" hidden disabled></select>
+              <select id="effort-select" hidden disabled></select>
+              <button class="picker-trigger" id="model-trigger" type="button" aria-label="选择模型" aria-expanded="false" aria-controls="model-popover" disabled>
+                <span id="model-trigger-name">加载模型…</span><i class="icon-chevron-down" aria-hidden="true"></i>
+              </button>
+              <button class="picker-trigger" id="effort-trigger" type="button" aria-label="选择推理强度" title="推理强度" aria-expanded="false" aria-controls="model-popover" hidden>
+                <i class="icon-brain" aria-hidden="true"></i><span id="model-trigger-effort"></span><i class="icon-chevron-down" aria-hidden="true"></i>
+              </button>
+              <section class="model-popover popover" id="model-popover" aria-label="模型与推理强度" hidden>
+                <div class="reasoning-panel" id="reasoning-panel">
+                  <div class="reasoning-heading">
+                    <strong>推理强度</strong>
+                    <span id="reasoning-current"></span>
+                  </div>
+                  <div class="reasoning-scale" id="reasoning-scale">
+                    <div class="reasoning-ticks" id="reasoning-ticks" aria-hidden="true"></div>
+                    <input id="reasoning-slider" type="range" min="0" step="1" aria-label="推理强度">
+                  </div>
+                  <div class="reasoning-endpoints" id="reasoning-endpoints" aria-hidden="true"></div>
+                </div>
+                <div id="model-panel" hidden>
+                  <header class="model-panel-heading">选择模型</header>
+                  <div class="model-list" id="featured-models"></div>
+                  <details class="legacy-models" id="legacy-models">
+                    <summary>旧版模型<i class="icon-chevron-down" aria-hidden="true"></i></summary>
+                    <div class="model-list" id="legacy-model-options"></div>
+                  </details>
+                </div>
+              </section>
+            </div>
+            <div class="composer-actions">
+              <button class="stop hidden" type="button" id="stop" aria-label="停止生成" title="停止生成"></button>
+              <button class="send" type="submit" id="send" aria-label="发送消息"><i class="icon-arrow-up" aria-hidden="true"></i></button>
+            </div>
+          </div>
+        </form>
+        <span id="hint" role="status"></span>
+      </div>
+    </section>
     <section class="space-view" id="workspace-view" aria-labelledby="workspace-title" hidden>
       <div class="space-container">
         <header class="space-hero">
-          <div>
-            <div class="space-greeting"><span id="workspace-avatar" aria-hidden="true"></span><span id="workspace-user"></span></div>
-            <h1 id="workspace-title" tabindex="-1">我的空间</h1>
-            <p>查看对话概况、用量和偏好设置。</p>
-          </div>
-          <button class="space-back" id="close-workspace" type="button"><span aria-hidden="true">←</span> 返回对话</button>
+          <h1 id="workspace-title" tabindex="-1">我的空间<img src="/cat-nap.webp" width="96" height="64" alt=""></h1>
+          <button class="space-back" id="close-workspace" type="button"><i class="icon-arrow-left" aria-hidden="true"></i>返回对话</button>
         </header>
-
+        <details class="space-card archive-directory" id="archive-directory">
+          <summary><i class="icon-archive" aria-hidden="true"></i>归档目录<i class="icon-chevron-down" aria-hidden="true"></i></summary>
+          <div class="archive-contents">
+            <input id="archive-search" class="history-search" type="search" aria-label="搜索归档会话" placeholder="搜索归档会话">
+            <p id="archive-action-status" class="history-action-status" role="status" hidden></p>
+            <div id="archive-list"></div>
+            <p id="archive-list-status" class="space-card-note" role="status" hidden></p>
+            <button id="archive-more" class="history-more" type="button" hidden>加载更多</button>
+          </div>
+        </details>
         <div class="space-metrics" aria-label="对话概况">
-          <article><span>对话</span><strong id="space-conversations">—</strong></article>
-          <article><span>发送的消息</span><strong id="space-prompts">—</strong></article>
-          <article><span>对话附件</span><strong id="space-attachments">—</strong></article>
+          <article><i class="icon-messages-square" aria-hidden="true"></i><span>对话</span><strong id="space-conversations">—</strong></article>
+          <article><i class="icon-send" aria-hidden="true"></i><span>发送的消息</span><strong id="space-prompts">—</strong></article>
+          <article><i class="icon-paperclip" aria-hidden="true"></i><span>对话附件</span><strong id="space-attachments">—</strong></article>
         </div>
 
         <div class="space-grid">
@@ -79,14 +225,14 @@
             <div class="space-usage-intro"><strong id="space-total-tokens">—</strong><p id="space-coverage" role="status">正在读取用量…</p></div>
             <div class="space-chart-empty" id="space-chart-empty" hidden></div>
             <div class="space-chart-key" id="space-chart-key" hidden>
-              <span><i class="metric-dot metric-input" aria-hidden="true"></i>上行（输入） <strong id="space-chart-input-total"></strong></span>
-              <span><i class="metric-dot metric-output" aria-hidden="true"></i>下行（输出） <strong id="space-chart-output-total"></strong></span>
+              <span><i class="metric-dot metric-input" aria-hidden="true"></i>输入 <strong id="space-chart-input-total"></strong></span>
+              <span><i class="metric-dot metric-output" aria-hidden="true"></i>输出 <strong id="space-chart-output-total"></strong></span>
             </div>
             <div class="space-chart" id="space-chart" aria-label="每日上行和下行 Token 用量" hidden></div>
             <p class="space-chart-detail" id="space-chart-detail" aria-live="polite" hidden></p>
             <footer class="space-usage-footer">
               <span>按浏览器所在时区统计</span>
-              <button type="button" class="space-text-button" id="space-export" disabled>导出 CSV ↓</button>
+              <button type="button" class="space-text-button" id="space-export" disabled>导出 CSV</button>
             </footer>
           </section>
 
@@ -94,9 +240,9 @@
             <header class="space-card-head"><h2 id="space-breakdown-title">用量构成</h2></header>
             <div class="space-breakdown-bar" id="space-breakdown-bar" aria-hidden="true" hidden><span></span></div>
             <dl>
-              <div><dt><span class="metric-dot metric-input"></span>上行（输入）</dt><dd id="space-input-tokens">—</dd></div>
+              <div><dt><span class="metric-dot metric-input"></span>输入</dt><dd id="space-input-tokens">—</dd></div>
               <div class="space-submetric"><dt>其中缓存输入</dt><dd id="space-cached-tokens">—</dd></div>
-              <div><dt><span class="metric-dot metric-output"></span>下行（输出）</dt><dd id="space-output-tokens">—</dd></div>
+              <div><dt><span class="metric-dot metric-output"></span>输出</dt><dd id="space-output-tokens">—</dd></div>
               <div class="space-submetric"><dt>其中推理输出</dt><dd id="space-reasoning-tokens">—</dd></div>
             </dl>
           </section>
@@ -110,9 +256,14 @@
           </section>
 
           <section class="space-card space-preferences" aria-labelledby="workspace-preferences-title">
-            <header class="space-card-head"><h2 id="workspace-preferences-title">对话偏好</h2></header>
+            <header class="space-card-head">
+              <h2 id="workspace-preferences-title">偏好设置</h2>
+              <button type="button" class="theme-trigger" aria-haspopup="dialog" aria-controls="theme-dialog">
+                <i class="icon-palette" aria-hidden="true"></i>皮肤 · <span id="theme-name">薄荷白</span>
+              </button>
+            </header>
             <label><span>模型</span><select id="workspace-model" disabled></select></label>
-            <label><span>思考程度</span><select id="workspace-effort" disabled></select></label>
+            <label><span>推理强度</span><select id="workspace-effort" disabled></select></label>
             <p class="space-card-note">应用于接下来发送的消息。</p>
           </section>
         </div>
@@ -120,9 +271,51 @@
     </section>
   </main>
 </div>
+<p id="history-action-status" class="history-action-status" role="status" hidden></p>
+<dialog class="theme-dialog" id="theme-dialog" aria-labelledby="theme-heading">
+  <header>
+    <h2 id="theme-heading">切换皮肤</h2>
+    <button type="button" class="tool-button" id="close-theme" aria-label="关闭"><i class="icon-x" aria-hidden="true"></i></button>
+  </header>
+  <div class="theme-options">
+    <button type="button" data-skin="mint">
+      <span class="theme-preview" aria-hidden="true"><i class="icon-paw-print"></i><img src="/bilu.png" alt=""><i class="icon-paw-print"></i></span>
+      <span class="theme-label">薄荷白</span>
+    </button>
+    <button type="button" data-skin="garden">
+      <span class="theme-preview" aria-hidden="true"></span>
+      <span class="theme-label">橘猫花园</span>
+    </button>
+    <button type="button" data-skin="night">
+      <span class="theme-preview" aria-hidden="true"></span>
+      <span class="theme-label">月夜湖畔</span>
+    </button>
+  </div>
+</dialog>
+<div id="conversation-menu" class="conversation-menu" aria-label="会话操作" hidden></div>
+<dialog class="conversation-dialog archive-preview" id="archive-preview" aria-labelledby="archive-preview-title">
+  <header>
+    <h2 id="archive-preview-title"></h2>
+    <button id="close-archive-preview" type="button">关闭</button>
+  </header>
+  <div id="archive-transcript"></div>
+</dialog>
+<dialog class="conversation-dialog" id="conversation-dialog" aria-labelledby="conversation-dialog-title">
+  <form id="conversation-action-form">
+    <h2 id="conversation-dialog-title"></h2>
+    <p id="conversation-dialog-description" hidden></p>
+    <label id="conversation-title-field" hidden>会话名称
+      <input id="conversation-title-input" type="text" maxlength="120" autocomplete="off">
+    </label>
+    <footer>
+      <button id="conversation-action-cancel" type="button">取消</button>
+      <button id="conversation-action-submit" type="submit">确认</button>
+    </footer>
+  </form>
+</dialog>
 <div class="file-drop-overlay" id="file-drop-overlay" hidden role="status" aria-live="polite">
   <div class="file-drop-card">
-    <span class="file-drop-icon" aria-hidden="true">⇧</span>
+    <i class="icon-upload" aria-hidden="true"></i>
     <strong id="file-drop-title">松开即可上传</strong>
     <small id="file-drop-description">最多添加 5 个文件，每个不超过 20 MB</small>
   </div>
@@ -130,14 +323,22 @@
 <dialog class="attachment-dialog" id="attachment-dialog" aria-labelledby="attachment-title">
   <header class="workspace-header">
     <h2 id="attachment-title"></h2>
-    <button class="icon-button dialog-close" id="close-attachment" type="button" aria-label="关闭图片预览">×</button>
+    <button class="tool-button dialog-close" id="close-attachment" type="button" aria-label="关闭图片预览"><i class="icon-x" aria-hidden="true"></i></button>
   </header>
   <div class="attachment-preview"><img id="attachment-image" alt=""><p id="attachment-preview-error" role="status" hidden>暂时无法预览这张图片。</p></div>
   <footer class="attachment-footer"><a id="attachment-download" class="workspace-new">下载原图</a></footer>
 </dialog>
-<template id="assistant-template"><article class="message assistant"><div class="avatar ai-avatar">✳</div><div class="message-body"><div class="message-heading"><strong>Codex</strong></div><div class="activity-slot"></div><div class="answer"></div><div class="message-meta"></div></div></article></template>
+<template id="assistant-template">
+  <article class="message assistant">
+    <div class="message-heading"><img src="/bilu.png" width="32" height="32" alt=""><strong>比鲁</strong></div>
+    <div class="activity-slot"></div>
+    <div class="answer"></div>
+    <footer class="message-footer"><span class="message-meta"></span></footer>
+  </article>
+</template>
 <script src="/vendor/katex.min.js"></script>
 <script src="/vendor/texmath.js"></script>
 <script src="/vendor/markdown-it.umd.min.js"></script>
 <script type="module" src="/app.js"></script>
-</body></html>
+</body>
+</html>
