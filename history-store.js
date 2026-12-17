@@ -26,6 +26,7 @@ const schema = `
     UNIQUE (owner, id)
   );
   CREATE INDEX IF NOT EXISTS conversation_list ON conversations(owner, updated DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS conversation_activity ON conversations(updated DESC, row_id DESC);
   CREATE INDEX IF NOT EXISTS conversation_thread ON conversations(thread);
   CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(owner UNINDEXED, content, tokenize='trigram');
   CREATE TABLE IF NOT EXISTS conversation_settings (
@@ -78,7 +79,7 @@ function contributions(messages) {
       unmeasured++;
     }
   }
-  return { prompts, unmeasured, attachments: [...attachments], minutes: [...minutes] };
+  return { prompts, unmeasured, attachments: [...attachments], minutes: [...minutes], status: messages.at(-1)?.status };
 }
 
 export async function openHistoryStore(dataDirectory) {
@@ -137,6 +138,12 @@ export async function openHistoryStore(dataDirectory) {
   const deleteMinute = db.prepare('DELETE FROM token_minutes WHERE owner = ? AND minute = ? AND turns = 0');
   const summary = db.prepare('SELECT conversations, prompts, attachments, unmeasured FROM account_stats WHERE owner = ?');
   const usageRange = db.prepare(`SELECT minute, ${usageColumns} FROM token_minutes WHERE owner = ? AND minute BETWEEN ? AND ?`);
+  const accountUsage = db.prepare(`SELECT owner, SUM(total) AS totalTokens, SUM(input) AS inputTokens,
+    SUM(output) AS outputTokens, SUM(cached) AS cachedInputTokens, SUM(reasoning) AS reasoningOutputTokens,
+    SUM(turns) AS measuredTurns FROM token_minutes WHERE minute BETWEEN ? AND ? GROUP BY owner`);
+  const latestActivity = db.prepare(`SELECT c.updated AS updatedAt, COALESCE(p.title, c.title) AS title
+    FROM conversations c LEFT JOIN conversation_settings p ON p.conversation=c.row_id
+    WHERE c.owner=? ORDER BY c.updated DESC, c.id DESC LIMIT 1`);
   const ownedThread = db.prepare('SELECT 1 FROM conversations WHERE owner = ? AND thread = ? LIMIT 1');
 
   function updateContributions(owner, previous, next) {
@@ -213,6 +220,16 @@ export async function openHistoryStore(dataDirectory) {
   const shortSearchPage = db.prepare(`SELECT ${listColumns} FROM conversations c JOIN search_index s ON s.rowid=c.row_id
     ${settingsJoin} WHERE c.owner=? AND instr(s.content,?)>0 ${pageOrder}`);
 
+  // Limit the page before reading its per-conversation usage breakdown.
+  const activityColumns = `SELECT c.id, c.owner, c.updated AS updatedAt, c.stats,
+    COALESCE(p.title, c.title) AS title, COALESCE(p.archived, 0) AS archived,
+    COALESCE(json_extract(c.stats, '$.status'), json_extract(c.messages, '$[#-1].status')) AS status
+    FROM conversations c LEFT JOIN conversation_settings p ON p.conversation=c.row_id`;
+  const allActivity = db.prepare(`${activityColumns} WHERE c.updated>=?
+    ORDER BY c.updated DESC, c.row_id DESC LIMIT ? OFFSET ?`);
+  const userActivity = db.prepare(`${activityColumns} WHERE c.owner=? AND c.updated>=?
+    ORDER BY c.updated DESC, c.id DESC LIMIT ? OFFSET ?`);
+
   function summaryOf(row) {
     const { row_id, owner, messages, stats, ...summary } = row;
     return summary;
@@ -278,6 +295,11 @@ export async function openHistoryStore(dataDirectory) {
       return Boolean(ownedThread.get(owner, thread));
     },
     stats(owner) { return summary.get(owner); },
+    accountUsage(startMinute, endMinute) { return accountUsage.all(startMinute, endMinute); },
+    latestActivity(owner) { return latestActivity.get(owner); },
+    activity(owner, since, limit, offset) {
+      return owner ? userActivity.all(owner, since, limit, offset) : allActivity.all(since, limit, offset);
+    },
     usage(owner, startMinute, endMinute) { return usageRange.iterate(owner, startMinute, endMinute); },
   };
 }

@@ -4,6 +4,8 @@ const input = $('#input');
 const form = $('#form');
 const scroll = $('#chat-scroll');
 const newContent = $('#new-content');
+let followingLatest = true;
+let lastScrollTop = 0;
 const workspaceView = $('#workspace-view');
 const sidebar = $('#sidebar');
 const compactLayout = window.matchMedia('(max-width: 800px)');
@@ -827,10 +829,10 @@ function renderTranscript(conversation, preservePosition = false) {
       liveView = view;
     }
   }
-  if (preservePosition) {
+  if (preservePosition && !followingLatest) {
     scroll.scrollTo({ top: position, behavior: 'instant' });
     signalNewContent();
-  } else scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'instant' });
+  } else jumpToLatest();
   return liveView;
 }
 
@@ -1174,6 +1176,7 @@ function selectAuthMode(mode) {
 
 async function enterWorkspace(user) {
   currentUser = user;
+  $('#open-admin').hidden = !user.isAdmin;
   activeConversationId = new URLSearchParams(location.search).get('conversation') || localStorage.getItem(userStorageKey('activeConversationId'));
   const name = user.name || user.username;
   $('#profile-name').textContent = name;
@@ -1233,6 +1236,7 @@ $('#logout').addEventListener('click', async () => {
   const response = await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
   if (!response?.ok) return;
   stopUsagePolling();
+  $('#open-admin').hidden = true;
   closeMobileSidebar();
   closeModelPicker();
   closeConversationMenu();
@@ -1272,19 +1276,39 @@ function contentBelowViewport() {
   return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 2;
 }
 
+function jumpToLatest() {
+  followingLatest = true;
+  newContent.hidden = true;
+  scroll.scrollTop = scroll.scrollHeight;
+  lastScrollTop = scroll.scrollTop;
+}
+
 function signalNewContent() {
-  if (newContent.hidden && contentBelowViewport()) newContent.hidden = false;
+  if (!followingLatest) newContent.hidden = false;
 }
 
 scroll.addEventListener('scroll', () => {
-  if (!newContent.hidden && !contentBelowViewport()) newContent.hidden = true;
+  if (!scroll.clientHeight) return;
+  if (!contentBelowViewport()) {
+    followingLatest = true;
+    newContent.hidden = true;
+  } else if (scroll.scrollTop < lastScrollTop) {
+    followingLatest = false;
+  }
+  lastScrollTop = scroll.scrollTop;
 }, { passive: true });
+
+// Follow changes in rendered height, including images, code blocks and the composer.
+const chatResize = new ResizeObserver(() => {
+  if (!scroll.clientHeight || !messages.childElementCount) return;
+  if (followingLatest || !contentBelowViewport()) jumpToLatest();
+});
+chatResize.observe(messages);
+chatResize.observe(scroll);
+
 newContent.addEventListener('click', () => {
   scroll.focus({ preventScroll: true });
-  scroll.scrollTo({
-    top: scroll.scrollHeight,
-    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-  });
+  jumpToLatest();
 });
 function setBusy(value) {
   busy = value;
@@ -1774,7 +1798,7 @@ async function send(text) {
   activeConversation.messages.push(record); renderHistory();
   const view = assistantMessage(record);
   input.focus({ preventScroll: true });
-  signalNewContent();
+  jumpToLatest();
   await followReply(view, () => runCodex(view, text, attachments));
 }
 
@@ -1784,6 +1808,7 @@ async function steerCurrentTurn(text) {
   if (!turn || !prompt || steerPending || !currentUser) return;
   steerPending = true;
   setBusy(true);
+  jumpToLatest();
   try {
     const response = await fetch('/api/codex/steer', {
       method: 'POST',
@@ -1848,8 +1873,7 @@ async function followReply(view, openConnection) {
     }
     if (record.text) addReplyCopy(view, record.text);
     setBusy(false);
-    if (contentBelowViewport()) signalNewContent();
-    else newContent.hidden = true;
+    signalNewContent();
     if (!workspaceView.hidden) void loadWorkspaceSummary();
   }
   if (refreshHistory) await loadConversationHistory();
@@ -1884,6 +1908,7 @@ function reset() {
   codexSessionId = null; activeConversation = null; activeConversationId = null;
   if (!workspaceView.hidden) showWorkspacePage(false);
   closeModelPicker();
+  followingLatest = true;
   newContent.hidden = true;
   rememberSelection(); renderHistory(); messages.replaceChildren();
   $('#welcome').classList.remove('hidden'); $('#chat-title').textContent = '新对话';

@@ -43,6 +43,18 @@ The workspace page at `/workspace` summarizes the signed-in web account's stored
 
 Use the paperclip button to add up to five files per message, up to 20 MB per file. Images are attached as local image inputs. Text and source files are sent as text context; other file formats are made available under the account's local upload directory for Codex to inspect. Screenshots can also be pasted into the message box.
 
+## Activity dashboard
+
+The read-only dashboard at `/admin` shows registered accounts, recent conversation titles, running tasks and measured token usage. The account list and session list cover this server's local data. Deleting a conversation removes its contribution to stored token totals.
+
+At startup the server creates the reserved `admin` account if needed. Sign in as `admin` and open **我的空间 → 管理面板**. The randomly generated password is in `.data/admin-initial-password` with mode `0600`. To choose the initial password yourself, set `BILU_ADMIN_PASSWORD` (8–200 characters) in the server environment before the first start. With this option the server stores only the salted password hash. Later restarts use the saved account and password hash.
+
+For upgrades, a previously designated `admin` account keeps its credentials and rights. Other usernames have ordinary access. If an older instance already has an unverified account named `admin`, the dashboard stays disabled. Verify ownership before enabling it. List existing usernames and IDs with this command.
+
+    node -e "for (const u of require('./.data/accounts.json').users) console.log(u.username || u.email, u.id)"
+
+For that one-time migration, set `BILU_ADMIN_ID` to the verified `admin` account's ID or put it in `.data/admin-user-id`, then restart. The environment variable takes precedence. Once migrated, the server remembers the administrator in `.data/accounts.json`.
+
 ## References
 
 - Codex app-server protocol: https://learn.chatgpt.com/docs/app-server

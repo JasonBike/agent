@@ -195,7 +195,12 @@
       <div class="space-container">
         <header class="space-hero">
           <h1 id="workspace-title" tabindex="-1">我的空间<img src="/cat-nap.webp" width="96" height="64" alt=""></h1>
-          <button class="space-back" id="close-workspace" type="button"><i class="icon-arrow-left" aria-hidden="true"></i>返回对话</button>
+          <div class="space-actions">
+            <a class="space-back" id="open-admin" href="/admin" target="_blank" rel="noopener" hidden>
+              <i class="icon-shield-check" aria-hidden="true"></i>管理面板
+            </a>
+            <button class="space-back" id="close-workspace" type="button"><i class="icon-arrow-left" aria-hidden="true"></i>返回对话</button>
+          </div>
         </header>
         <details class="space-card archive-directory" id="archive-directory">
           <summary><i class="icon-archive" aria-hidden="true"></i>归档目录<i class="icon-chevron-down" aria-hidden="true"></i></summary>
@@ -216,7 +221,7 @@
         <div class="space-grid">
           <section class="space-card space-usage-card" aria-labelledby="space-usage-title">
             <header class="space-card-head">
-              <h2 id="space-usage-title">Token 用量</h2>
+              <h2 id="space-usage-title">我的 Token 用量</h2>
               <div class="space-period" aria-label="统计时段">
                 <button type="button" data-workspace-days="7" aria-pressed="true">7 天</button>
                 <button type="button" data-workspace-days="30" aria-pressed="false">30 天</button>

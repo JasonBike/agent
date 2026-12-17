@@ -1015,6 +1015,72 @@ i[class^="icon-"] { display: inline-flex; line-height: 1; flex: none; align-item
 .space-quota-window progress::-webkit-progress-value { background: var(--chart-input); border-radius: 8px; }
 .space-quota-window progress::-moz-progress-bar { background: var(--chart-input); border-radius: 8px; }
 
+/* Account activity */
+.space-actions, .admin-brand, .admin-toolbar, .admin-pages {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.space-actions { flex-wrap: wrap; }
+.space-hero:has(#open-admin:not([hidden])) { flex-wrap: wrap; }
+#open-admin { color: var(--accent-ink); background: var(--wash); border-color: transparent; }
+#open-admin:hover { background: var(--emphasis); }
+.admin-page { min-height: 100dvh; background: var(--base); }
+.admin-container { max-width: 1230px; padding: 24px var(--gutter) 55px; margin-inline: auto; }
+.admin-brand, .admin-toolbar { justify-content: space-between; flex-wrap: wrap; }
+.admin-brand { margin-bottom: 32px; }
+.admin-brand a { text-decoration: none; }
+.admin-toolbar h1 { font-size: clamp(24px, 3vw, 31px); }
+.admin-container select {
+  border: 1px solid var(--line);
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 14px;
+  max-width: 52%;
+}
+#admin-refresh:disabled i { animation: spin 1.2s linear infinite; }
+#admin-status.error { color: var(--danger); }
+.admin-section { margin-top: 16px; scroll-margin-top: 15px; }
+.admin-scroll { margin-top: 15px; overflow-x: auto; }
+.admin-section table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.admin-section tr + tr { border-top: 1px solid var(--line); }
+.admin-section th, .admin-section td { padding: 13px 11px; text-align: left; white-space: nowrap; }
+.admin-section th { background: var(--base); color: var(--secondary); font-size: 13px; font-weight: 500; }
+.admin-section th:first-child { border-radius: 10px 0 0 10px; }
+.admin-section th:last-child { border-radius: 0 10px 10px 0; }
+.admin-section tr:hover { background: var(--tint); }
+.admin-section th:nth-last-child(-n+3), .admin-section td.number { text-align: right; font-variant-numeric: tabular-nums; }
+.admin-section td.total { font-weight: 650; }
+.admin-section td.topic, .admin-section td.account {
+  min-width: 100px;
+  max-width: 300px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.admin-section td.account { max-width: 155px; }
+.admin-section .account button { text-align: left; color: var(--accent-ink); font-weight: 600; }
+.admin-section .account button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.admin-live { color: var(--accent-ink); }
+.admin-live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 5px; }
+.account .admin-live { display: block; font-size: 12px; margin-top: 2px; }
+.admin-empty { padding: 30px 0; text-align: center; color: var(--muted); font-size: 14px; }
+.admin-pages { margin-top: 12px; justify-content: flex-end; font-size: 13px; }
+@media (max-width: 860px) {
+  .admin-container { padding: 16px 14px 32px; }
+  .admin-section table, .admin-section tbody { display: block; }
+  .admin-section thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .admin-section tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; padding: 14px 0; }
+  .admin-section td { display: block; padding: 0; grid-column: 1 / -1; }
+  .admin-section td.topic, .admin-section td.account { max-width: none; }
+  .admin-section td.account { display: flex; justify-content: space-between; font-weight: 600; }
+  .admin-section td:nth-child(3) { font-size: 12px; color: var(--muted); }
+  .admin-section td.number { grid-column: auto; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+  .admin-section td.number::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
+  .admin-scroll { margin-top: 4px; }
+  .admin-pages { justify-content: center; }
+}
+
 /* Menus and dialogs */
 .conversation-menu {
   position: fixed;

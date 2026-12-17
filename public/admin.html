@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>管理面板 · 比鲁</title>
+  <link rel="icon" type="image/png" href="/bilu.png">
+  <link rel="stylesheet" href="/vendor/lucide.css">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/admin.js"></script>
+</head>
+<body class="admin-page">
+  <main class="admin-container">
+    <header class="admin-brand">
+      <a href="/workspace" class="wordmark"><img src="/bilu.png" alt="">比鲁</a>
+      <a class="space-back" href="/workspace"><i class="icon-arrow-left" aria-hidden="true"></i>我的空间</a>
+    </header>
+    <div class="admin-toolbar">
+      <h1>管理面板</h1>
+      <div class="space-actions">
+        <select id="admin-period" aria-label="用量统计时段">
+          <option value="1">今天</option>
+          <option value="7" selected>近 7 天</option>
+          <option value="30">近 30 天</option>
+          <option value="0">全部时间</option>
+        </select>
+        <button type="button" class="space-back" id="admin-refresh"><i class="icon-refresh-cw" aria-hidden="true"></i>刷新</button>
+      </div>
+    </div>
+    <p id="admin-status" role="status" class="space-card-note">正在读取用量…</p>
+    <div class="space-metrics" id="admin-metrics">
+      <article><i class="icon-users" aria-hidden="true"></i><span>注册账号</span><strong id="admin-count">—</strong></article>
+      <article><i class="icon-activity" aria-hidden="true"></i><span>正在生成</span><strong id="admin-running">—</strong></article>
+      <article><i class="icon-chart-no-axes-column" aria-hidden="true"></i><span>总 Token</span><strong id="admin-total">—</strong></article>
+    </div>
+    <section class="space-card admin-section" aria-labelledby="admin-users-title">
+      <header class="space-card-head">
+        <h2 id="admin-users-title">账号用量</h2>
+        <span class="space-card-note" id="admin-coverage"></span>
+      </header>
+      <div class="admin-scroll">
+        <table>
+          <thead><tr><th>账号</th><th>最近的会话</th><th>最近活动</th><th>输入</th><th>输出</th><th>总 Token</th></tr></thead>
+          <tbody id="admin-users"></tbody>
+        </table>
+      </div>
+      <p class="space-card-note">Token 按浏览器所在时区统计，仅含保留会话中已上报的用量。— 表示所选时段没有用量记录。</p>
+    </section>
+    <section class="space-card admin-section" id="admin-activity" aria-labelledby="admin-activity-title">
+      <header class="space-card-head">
+        <h2 id="admin-activity-title">会话活动</h2>
+        <select id="admin-owner" aria-label="按账号筛选会话"><option value="">全部账号</option></select>
+      </header>
+      <div class="admin-scroll">
+        <table>
+          <thead><tr><th>账号</th><th>会话标题</th><th>更新时间</th><th>状态</th><th>输入</th><th>输出</th><th>总 Token</th></tr></thead>
+          <tbody id="admin-conversations"></tbody>
+        </table>
+      </div>
+      <p id="admin-empty" class="admin-empty" hidden>所选时段没有更新的会话</p>
+      <footer class="admin-pages" hidden>
+        <button type="button" id="admin-prev" class="space-text-button">上一页</button>
+        <span id="admin-page"></span>
+        <button type="button" id="admin-next" class="space-text-button">下一页</button>
+      </footer>
+    </section>
+  </main>
+</body>
+</html>

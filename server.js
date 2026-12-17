@@ -22,6 +22,8 @@ if (process.env.APP_ORIGIN) {
 }
 const dataDirectory = path.join(root, '.data');
 const accountsPath = path.join(dataDirectory, 'accounts.json');
+const adminName = 'admin';
+const initialPasswordPath = path.join(dataDirectory, 'admin-initial-password');
 const registrationCodePath = path.join(dataDirectory, 'registration-code');
 const scrypt = promisify(scryptCallback);
 const previewTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -388,20 +390,79 @@ async function handleHighlight(request, response) {
   response.end(JSON.stringify({ html: highlighted }));
 }
 
+function accountName(user) {
+  return (user.username || user.email || '').trim().normalize('NFKC').toLowerCase();
+}
+
+async function createAccount(username, password) {
+  if (typeof password !== 'string' || password.length < 8 || password.length > 200) {
+    throw new Error('密码长度应为 8 至 200 位');
+  }
+  const salt = randomBytes(16).toString('hex');
+  const passwordHash = (await scrypt(password, salt, 64)).toString('hex');
+  return { id: randomUUID(), name: username, username, salt, passwordHash, createdAt: Date.now() };
+}
+
+async function generatedAdminPassword() {
+  const password = randomBytes(24).toString('base64url');
+  try {
+    await writeFile(initialPasswordPath, password + '\n', { mode: 0o600, flag: 'wx', flush: true });
+    return password;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    // Retry after a stop between creating the secret and persisting the account.
+    const saved = (await readFile(initialPasswordPath, 'utf8')).trim();
+    if (!/^[A-Za-z0-9_-]{32}$/.test(saved)) throw new Error('初始密码文件不完整，请检查 .data/admin-initial-password');
+    return saved;
+  }
+}
+
+async function initializeAdmin() {
+  const initialPassword = process.env.BILU_ADMIN_PASSWORD;
+  // Do not forward the bootstrap password to Codex or tools it starts.
+  delete process.env.BILU_ADMIN_PASSWORD;
+  const matches = authState.users.filter(user => accountName(user) === adminName);
+  if (matches.length > 1) throw new Error('存在多个同名 admin 账号，请先检查 .data/accounts.json');
+  const existing = matches[0];
+  if (existing) {
+    if (isAdmin(existing)) return;
+    // An older installation allowed public registration of the name admin.
+    const legacyPath = path.join(dataDirectory, 'admin-user-id');
+    let trustedId = process.env.BILU_ADMIN_ID;
+    if (trustedId === undefined) {
+      try { trustedId = await readFile(legacyPath, 'utf8'); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    if (!trustedId?.trim() || existing.id !== trustedId.trim()) {
+      console.warn('已有普通账号占用 admin，管理面板暂未启用。请核实该账号归属后按 README 完成迁移。');
+      return;
+    }
+    existing.systemAdmin = true;
+  } else {
+    const password = initialPassword || await generatedAdminPassword();
+    const user = await createAccount(adminName, password);
+    authState.users.push({ ...user, systemAdmin: true });
+  }
+  await persistAuthState();
+  if (!existing && !initialPassword) console.log('已创建 admin 账号，初始密码见 .data/admin-initial-password');
+}
+
 async function loadAuthState() {
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
   try {
     const parsed = JSON.parse(await readFile(accountsPath, 'utf8'));
-    if (Array.isArray(parsed.users) && Array.isArray(parsed.sessions)) authState = parsed;
+    if (!Array.isArray(parsed.users) || !Array.isArray(parsed.sessions)) throw new Error('账号文件格式错误');
+    authState = parsed;
   } catch (error) {
-    if (error.code !== 'ENOENT') console.error('Could not load local accounts:', error.message);
+    if (error.code !== 'ENOENT') throw error;
   }
   authState.sessions = authState.sessions.filter((session) => session.expiresAt > Date.now());
+  await initializeAdmin();
   if (!requiredRegistrationCode) {
     try { requiredRegistrationCode = (await readFile(registrationCodePath, 'utf8')).trim(); }
     catch (error) {
       if (error.code !== 'ENOENT') throw error;
       requiredRegistrationCode = randomBytes(9).toString('base64url');
-      await mkdir(dataDirectory, { recursive: true });
       await writeFile(registrationCodePath, requiredRegistrationCode, { encoding: 'utf8', mode: 0o600 });
     }
     console.log(`Local account registration code: ${requiredRegistrationCode}`);
@@ -424,8 +485,13 @@ function cookieValue(request, name) {
   return pair ? decodeURIComponent(pair.slice(name.length + 1)) : null;
 }
 
+function isAdmin(user) {
+  return user?.systemAdmin === true && accountName(user) === adminName;
+}
+
 function publicUser(user) {
-  return { id: user.id, name: user.name || user.username || user.email, username: user.username || user.email, createdAt: user.createdAt };
+  return { id: user.id, name: user.name || user.username || user.email, username: user.username || user.email,
+    createdAt: user.createdAt, isAdmin: isAdmin(user) };
 }
 
 function authenticatedUser(request) {
@@ -464,11 +530,9 @@ async function handleAuth(request, response, pathname) {
     if (providedCode.length !== expectedCode.length || !timingSafeEqual(providedCode, expectedCode)) throw new Error('注册授权码不正确');
     const cleanUsername = typeof username === 'string' ? username.trim().normalize('NFKC') : '';
     if (!/^[\p{L}\p{N}_-]{2,32}$/u.test(cleanUsername)) throw new Error('用户名需为 2 到 32 位，可使用汉字、字母、数字、下划线或短横线');
-    if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new Error('密码至少需要 8 位');
-    if (authState.users.some((user) => (user.username || user.email || '').normalize('NFKC').toLowerCase() === cleanUsername.toLowerCase())) throw new Error('这个用户名已注册，请直接登录');
-    const salt = randomBytes(16).toString('hex');
-    const passwordHash = (await scrypt(password, salt, 64)).toString('hex');
-    const user = { id: randomUUID(), name: cleanUsername, username: cleanUsername, salt, passwordHash, createdAt: Date.now() };
+    if (cleanUsername.toLowerCase() === adminName) throw new Error('admin 是管理员保留账号');
+    const user = await createAccount(cleanUsername, password);
+    if (authState.users.some(entry => accountName(entry) === cleanUsername.toLowerCase())) throw new Error('这个用户名已注册，请直接登录');
     authState.users.push(user);
     await createLoginSession(user, response, request);
     return true;
@@ -476,7 +540,7 @@ async function handleAuth(request, response, pathname) {
   if (request.method === 'POST' && pathname === '/api/auth/login') {
     const { username, password } = await readJson(request, 10000);
     const cleanUsername = typeof username === 'string' ? username.trim().normalize('NFKC').toLowerCase() : '';
-    const user = authState.users.find((entry) => (entry.username || entry.email || '').normalize('NFKC').toLowerCase() === cleanUsername);
+    const user = authState.users.find(entry => accountName(entry) === cleanUsername);
     if (!user || typeof password !== 'string') throw new Error('用户名或密码不正确');
     const candidate = await scrypt(password, user.salt, 64);
     const saved = Buffer.from(user.passwordHash, 'hex');
@@ -699,6 +763,78 @@ function workspaceSummary(user, days, timeZone) {
     summary.measuredTurns += row.turns;
   }
   return summary;
+}
+
+function adminOverview(params) {
+  const now = Date.now();
+  const until = Math.floor(now / 60000);
+  const since = Number(params.get('since'));
+  const offset = Number(params.get('offset'));
+  const owner = params.get('owner') || '';
+  if (!Number.isSafeInteger(since) || since < 0 || since > until ||
+      !Number.isSafeInteger(offset) || offset < 0) throw new Error('无效的时段或页码');
+
+  const accounts = new Map(authState.users.map(user => [user.id, user.username || user.email || user.name]));
+  if (owner && !accounts.has(owner)) throw new Error('找不到该账号');
+  const usage = new Map(historyStore.accountUsage(since, until).map(row => [row.owner, row]));
+  const running = new Map();
+  for (const run of historyTurns.values()) {
+    if (run.outcome || run.saved) continue;
+    const id = run.conversation.ownerId;
+    running.set(id, (running.get(id) || 0) + 1);
+  }
+  const users = Array.from(accounts, ([id, username]) => {
+    const latest = historyStore.latestActivity(id);
+    return {
+      id, username, running: running.get(id) || 0, usage: usage.get(id) || null,
+      latestTitle: latest?.title, updatedAt: latest?.updatedAt,
+    };
+  });
+  users.sort((a, b) => b.running - a.running || (b.usage?.totalTokens || 0) - (a.usage?.totalTokens || 0)
+    || (b.updatedAt || 0) - (a.updatedAt || 0));
+
+  const limit = 20;
+  const rows = historyStore.activity(owner, since * 60000, limit + 1, offset);
+  const conversations = rows.slice(0, limit).map(row => {
+    const run = historyTurns.get(`${row.owner}/${row.id}`);
+    // A persisted "running" reply can survive a process restart.
+    const active = run && !run.outcome && !run.saved;
+    const status = active ? 'running' : row.status === 'running' ? 'interrupted' : row.status;
+    const stats = JSON.parse(row.stats);
+    const usage = { totalTokens: 0, inputTokens: 0, outputTokens: 0, measuredTurns: 0 };
+    for (const [minute, counts] of stats.minutes) {
+      if (minute < since || minute > until) continue;
+      usage.totalTokens += counts[0];
+      usage.inputTokens += counts[1];
+      usage.outputTokens += counts[3];
+      usage.measuredTurns += counts[5];
+    }
+    return {
+      username: accounts.get(row.owner) || '未知账号', title: row.title, status,
+      archived: Boolean(row.archived), updatedAt: row.updatedAt,
+      usage: usage.measuredTurns ? usage : null,
+    };
+  });
+  return { users, conversations, fetchedAt: now, nextOffset: rows.length > limit ? offset + limit : null };
+}
+
+async function serveAdmin(response, url, user) {
+  const headers = { 'Cache-Control': 'private, no-store', 'Content-Type': 'application/json; charset=utf-8' };
+  if (!isAdmin(user)) {
+    response.writeHead(user ? 403 : 401, headers);
+    response.end(JSON.stringify({ error: user ? '需要管理员权限' : '请先登录' }));
+    return;
+  }
+  if (url.pathname === '/api/admin/overview') {
+    const data = adminOverview(url.searchParams);
+    response.writeHead(200, headers);
+    response.end(JSON.stringify(data));
+    return;
+  }
+  const page = url.pathname === '/admin';
+  const content = await readFile(path.join(root, 'public', page ? 'admin.html' : 'admin.js'));
+  response.writeHead(200, { ...headers, 'Content-Type': page ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8' });
+  response.end(content);
 }
 
 async function handleChat(request, response, user) {
@@ -1077,6 +1213,10 @@ async function main() {
       }
       if (await handleAuth(request, response, url.pathname)) return;
       const user = authenticatedUser(request);
+      if (request.method === 'GET' && ['/admin', '/admin.js', '/api/admin/overview'].includes(url.pathname)) {
+        await serveAdmin(response, url, user);
+        return;
+      }
       if (!user && url.pathname.startsWith('/api/')) {
         response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         response.end(JSON.stringify({ error: '请先登录' }));
