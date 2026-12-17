@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "admin": "node server.js --admin",
     "start": "node server.js"
   },
   "dependencies": {

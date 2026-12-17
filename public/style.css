@@ -775,6 +775,27 @@ i[class^="icon-"] { display: inline-flex; line-height: 1; flex: none; align-item
 .plan-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; font-weight: 600; }
 .plan-head span { color: var(--muted); font-size: 12px; font-weight: 400; }
 .approval-summary { font-size: 14px; color: var(--secondary); line-height: 1.65; margin-top: 9px; }
+.approval-slot:not(:empty) { margin-top: 12px; }
+.approval-result summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 0;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.approval-result summary:hover { color: var(--accent-ink); }
+.approval-result summary > span:first-of-type { flex: none; font-weight: 550; }
+.approval-result summary > span:last-of-type {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.approval-result .icon-check { color: var(--accent-ink); }
+.approval-result[open] .icon-chevron-down { transform: rotate(180deg); }
+.approval-result .approval-detail { margin: 4px 0 8px; }
 .plan-actions { display: flex; gap: 8px; margin-top: 16px; }
 .plan-actions button, .conversation-dialog button, .workspace-new, .space-back {
   font-size: 14px;

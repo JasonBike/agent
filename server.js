@@ -2,7 +2,8 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { randomUUID, randomBytes, createHash, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { readFile, writeFile, mkdir, rename, open } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, writeFile, mkdir, rename, open, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -22,8 +23,7 @@ if (process.env.APP_ORIGIN) {
 }
 const dataDirectory = path.join(root, '.data');
 const accountsPath = path.join(dataDirectory, 'accounts.json');
-const adminName = 'admin';
-const initialPasswordPath = path.join(dataDirectory, 'admin-initial-password');
+const adminDirectory = path.join(dataDirectory, 'admins');
 const registrationCodePath = path.join(dataDirectory, 'registration-code');
 const scrypt = promisify(scryptCallback);
 const previewTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -241,8 +241,13 @@ function approvalRequest(message) {
   sendToThread(threadId, { type: 'approval', requestId: id, method, params });
 }
 
+function resolveApproval(approval, decision) {
+  pendingApprovals.delete(String(approval.id));
+  sendToThread(approval.params.threadId, { type: 'approval-resolved', requestId: approval.id, decision });
+}
+
 function handleAppServerMessage(message) {
-  if (Object.hasOwn(message, 'id') && pendingRpc.has(message.id)) {
+  if (!message.method && Object.hasOwn(message, 'id') && pendingRpc.has(message.id)) {
     const pending = pendingRpc.get(message.id);
     pendingRpc.delete(message.id);
     clearTimeout(pending.timeout);
@@ -258,15 +263,24 @@ function handleAppServerMessage(message) {
   if (typeof message.method !== 'string') return;
   const threadId = message.params?.threadId || message.params?.thread?.id;
   if (!threadId) return;
+  if (message.method === 'serverRequest/resolved') {
+    const approval = pendingApprovals.get(String(message.params.requestId));
+    if (approval?.params.threadId === threadId) resolveApproval(approval);
+    return;
+  }
   if (message.method === 'thread/tokenUsage/updated') {
     recordTurnUsage(sessions.get(threadId), message.params);
     return;
+  }
+  if (message.method === 'turn/completed' || message.method === 'turn/failed') {
+    for (const approval of pendingApprovals.values()) {
+      if (approval.params.threadId === threadId) resolveApproval(approval);
+    }
   }
   if (message.method === 'turn/completed') {
     const turn = message.params?.turn || {};
     const session = sessions.get(threadId);
     if (session && session.turnId === turn.id) session.turnId = null;
-    for (const [id, approval] of pendingApprovals) if (approval.params.threadId === threadId) pendingApprovals.delete(id);
     const eventType = turn.status === 'completed' ? 'turn.completed' : turn.status === 'interrupted' ? 'turn.interrupted' : 'turn.failed';
     sendToThread(threadId, { type: 'event', event: { type: eventType, status: turn.status, ...(turn.status === 'completed' ? {} : { error: turn.error }), usage: turn.usage } });
     const run = session?.historyTurn;
@@ -333,6 +347,7 @@ async function startAppServer() {
   });
   appServer.on('error', (error) => console.error('Codex app-server failed:', error.message));
   appServer.on('exit', (code) => {
+    pendingApprovals.clear();
     const error = new Error(`Codex app-server exited (${code ?? 'unknown'})`);
     for (const pending of pendingRpc.values()) { clearTimeout(pending.timeout); pending.reject(error); }
     pendingRpc.clear();
@@ -403,61 +418,48 @@ async function createAccount(username, password) {
   return { id: randomUUID(), name: username, username, salt, passwordHash, createdAt: Date.now() };
 }
 
-async function generatedAdminPassword() {
-  const password = randomBytes(24).toString('base64url');
-  try {
-    await writeFile(initialPasswordPath, password + '\n', { mode: 0o600, flag: 'wx', flush: true });
-    return password;
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    // Retry after a stop between creating the secret and persisting the account.
-    const saved = (await readFile(initialPasswordPath, 'utf8')).trim();
-    if (!/^[A-Za-z0-9_-]{32}$/.test(saved)) throw new Error('初始密码文件不完整，请检查 .data/admin-initial-password');
-    return saved;
-  }
+// Prior releases created a separate system login. Keep its data but retire its credentials.
+function retiredAccount(user) {
+  return user.systemAdmin === true && accountName(user) === 'admin';
 }
 
-async function initializeAdmin() {
-  const initialPassword = process.env.BILU_ADMIN_PASSWORD;
-  // Do not forward the bootstrap password to Codex or tools it starts.
-  delete process.env.BILU_ADMIN_PASSWORD;
-  const matches = authState.users.filter(user => accountName(user) === adminName);
-  if (matches.length > 1) throw new Error('存在多个同名 admin 账号，请先检查 .data/accounts.json');
-  const existing = matches[0];
-  if (existing) {
-    if (isAdmin(existing)) return;
-    // An older installation allowed public registration of the name admin.
-    const legacyPath = path.join(dataDirectory, 'admin-user-id');
-    let trustedId = process.env.BILU_ADMIN_ID;
-    if (trustedId === undefined) {
-      try { trustedId = await readFile(legacyPath, 'utf8'); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
-    }
-    if (!trustedId?.trim() || existing.id !== trustedId.trim()) {
-      console.warn('已有普通账号占用 admin，管理面板暂未启用。请核实该账号归属后按 README 完成迁移。');
-      return;
-    }
-    existing.systemAdmin = true;
-  } else {
-    const password = initialPassword || await generatedAdminPassword();
-    const user = await createAccount(adminName, password);
-    authState.users.push({ ...user, systemAdmin: true });
-  }
-  await persistAuthState();
-  if (!existing && !initialPassword) console.log('已创建 admin 账号，初始密码见 .data/admin-initial-password');
+function adminGrant(user) {
+  return path.join(adminDirectory, encodeURIComponent(user.id) + '.role');
 }
 
-async function loadAuthState() {
-  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+async function readAccounts() {
   try {
     const parsed = JSON.parse(await readFile(accountsPath, 'utf8'));
     if (!Array.isArray(parsed.users) || !Array.isArray(parsed.sessions)) throw new Error('账号文件格式错误');
-    authState = parsed;
+    return parsed;
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
+    return { users: [], sessions: [] };
   }
-  authState.sessions = authState.sessions.filter((session) => session.expiresAt > Date.now());
-  await initializeAdmin();
+}
+
+async function manageAdmin(action, username) {
+  if (!['grant', 'revoke'].includes(action) || !username) throw new Error('用法：npm run admin -- grant|revoke 用户名');
+  const { users } = await readAccounts();
+  const name = accountName({ username });
+  const matches = users.filter(user => accountName(user) === name && !retiredAccount(user));
+  if (matches.length !== 1 || !matches[0].id) throw new Error('请指定唯一、已注册且可登录的账号');
+  const file = adminGrant(matches[0]);
+  if (action === 'grant') {
+    await mkdir(adminDirectory, { recursive: true, mode: 0o700 });
+    await writeFile(file, '', { mode: 0o600 });
+  } else {
+    await rm(file, { force: true });
+  }
+  console.log(`${username} 的管理权限已${action === 'grant' ? '开通' : '撤销'}`);
+}
+
+async function loadAuthState() {
+  delete process.env.BILU_ADMIN_PASSWORD;
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  authState = await readAccounts();
+  const retiredIds = new Set(authState.users.filter(retiredAccount).map(user => user.id));
+  authState.sessions = authState.sessions.filter(session => session.expiresAt > Date.now() && !retiredIds.has(session.userId));
   if (!requiredRegistrationCode) {
     try { requiredRegistrationCode = (await readFile(registrationCodePath, 'utf8')).trim(); }
     catch (error) {
@@ -486,7 +488,7 @@ function cookieValue(request, name) {
 }
 
 function isAdmin(user) {
-  return user?.systemAdmin === true && accountName(user) === adminName;
+  return Boolean(user?.id && !retiredAccount(user) && existsSync(adminGrant(user)));
 }
 
 function publicUser(user) {
@@ -530,7 +532,6 @@ async function handleAuth(request, response, pathname) {
     if (providedCode.length !== expectedCode.length || !timingSafeEqual(providedCode, expectedCode)) throw new Error('注册授权码不正确');
     const cleanUsername = typeof username === 'string' ? username.trim().normalize('NFKC') : '';
     if (!/^[\p{L}\p{N}_-]{2,32}$/u.test(cleanUsername)) throw new Error('用户名需为 2 到 32 位，可使用汉字、字母、数字、下划线或短横线');
-    if (cleanUsername.toLowerCase() === adminName) throw new Error('admin 是管理员保留账号');
     const user = await createAccount(cleanUsername, password);
     if (authState.users.some(entry => accountName(entry) === cleanUsername.toLowerCase())) throw new Error('这个用户名已注册，请直接登录');
     authState.users.push(user);
@@ -541,7 +542,7 @@ async function handleAuth(request, response, pathname) {
     const { username, password } = await readJson(request, 10000);
     const cleanUsername = typeof username === 'string' ? username.trim().normalize('NFKC').toLowerCase() : '';
     const user = authState.users.find(entry => accountName(entry) === cleanUsername);
-    if (!user || typeof password !== 'string') throw new Error('用户名或密码不正确');
+    if (!user || retiredAccount(user) || typeof password !== 'string') throw new Error('用户名或密码不正确');
     const candidate = await scrypt(password, user.salt, 64);
     const saved = Buffer.from(user.passwordHash, 'hex');
     if (candidate.length !== saved.length || !timingSafeEqual(candidate, saved)) throw new Error('用户名或密码不正确');
@@ -774,7 +775,8 @@ function adminOverview(params) {
   if (!Number.isSafeInteger(since) || since < 0 || since > until ||
       !Number.isSafeInteger(offset) || offset < 0) throw new Error('无效的时段或页码');
 
-  const accounts = new Map(authState.users.map(user => [user.id, user.username || user.email || user.name]));
+  const accounts = new Map(authState.users.filter(user => !retiredAccount(user))
+    .map(user => [user.id, user.username || user.email || user.name]));
   if (owner && !accounts.has(owner)) throw new Error('找不到该账号');
   const usage = new Map(historyStore.accountUsage(since, until).map(row => [row.owner, row]));
   const running = new Map();
@@ -1091,23 +1093,25 @@ function serveSharedConversation(response, token) {
 async function handleApproval(request, response, user) {
   const { requestId, decision } = await readJson(request);
   const approval = pendingApprovals.get(String(requestId));
-  if (!approval) throw new Error('审批请求已失效');
-  if (sessions.get(approval.params.threadId)?.ownerId !== user.id) throw new Error('审批请求属于其他账户');
-  if (approval.method === 'item/permissions/requestApproval') {
-    if (!['accept', 'decline'].includes(decision)) throw new Error('无效的权限决定');
-    const approved = decision === 'accept';
-    pendingApprovals.delete(String(requestId));
-    writeRpc({ id: approval.id, result: { permissions: approved ? approval.params.permissions : {}, scope: 'turn' } });
-    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    response.end(JSON.stringify({ ok: true }));
+  if (!approval) {
+    response.writeHead(410, { 'Content-Type': 'application/json; charset=utf-8' });
+    response.end(JSON.stringify({ error: '审批请求已失效' }));
     return;
   }
-  const allowed = ['accept', 'acceptForSession', 'decline', 'cancel'];
-  if (!allowed.includes(decision)) throw new Error('无效的审批决定');
-  const offered = approval.params?.availableDecisions;
-  if (Array.isArray(offered) && !offered.some((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry)) === decision)) throw new Error('Codex 未提供这个审批选项');
-  pendingApprovals.delete(String(requestId));
-  writeRpc({ id: approval.id, result: { decision } });
+  if (sessions.get(approval.params.threadId)?.ownerId !== user.id) throw new Error('审批请求属于其他账户');
+  let result;
+  if (approval.method === 'item/permissions/requestApproval') {
+    if (!['accept', 'decline'].includes(decision)) throw new Error('无效的权限决定');
+    result = { permissions: decision === 'accept' ? approval.params.permissions : {}, scope: 'turn' };
+  } else {
+    const allowed = ['accept', 'acceptForSession', 'decline', 'cancel'];
+    if (!allowed.includes(decision)) throw new Error('无效的审批决定');
+    const offered = approval.params?.availableDecisions;
+    if (Array.isArray(offered) && !offered.includes(decision)) throw new Error('Codex 未提供这个审批选项');
+    result = { decision };
+  }
+  writeRpc({ id: approval.id, result });
+  resolveApproval(approval, decision);
   response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify({ ok: true }));
 }
@@ -1301,4 +1305,5 @@ async function main() {
   process.on('SIGTERM', shutdown);
 }
 
-main().catch((error) => { console.error('Unable to start Codex app-server:', error); process.exitCode = 1; });
+const command = process.argv[2] === '--admin' ? manageAdmin(process.argv[3], process.argv[4]) : main();
+command.catch(error => { console.error(error.message); process.exitCode = 1; });
