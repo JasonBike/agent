@@ -92,6 +92,9 @@
       <div class="top-left">
         <button class="tool-button" id="open-sidebar" aria-label="打开侧栏" title="打开侧栏" aria-controls="sidebar"><i class="icon-panel-left-open" aria-hidden="true"></i></button>
         <span id="chat-title">新对话</span>
+        <button type="button" class="index-trigger" id="index-trigger" aria-label="问题索引" title="问题索引" aria-expanded="false" aria-controls="question-panel" hidden>
+          <i class="icon-list-ordered" aria-hidden="true"></i><span>问题索引</span>
+        </button>
       </div>
       <div class="top-right">
         <button type="button" class="theme-trigger" aria-label="切换皮肤" title="切换皮肤" aria-haspopup="dialog" aria-controls="theme-dialog">
@@ -126,17 +129,31 @@
       </div>
     </header>
     <section class="chat-view" id="chat-view" aria-label="对话">
-      <div class="chat-scroll" id="chat-scroll" tabindex="-1">
-        <div class="conversation" id="conversation">
-          <section class="welcome" id="welcome">
-            <div class="welcome-mascot" aria-hidden="true">
-              <i class="dragon-ball"></i>
-              <img src="/beerus.png" class="welcome-mark" alt="">
-              <i class="dragon-ball"></i>
-            </div>
-            <h1>今天想聊点什么？</h1>
-          </section>
-          <div id="messages" aria-live="polite"></div>
+      <div class="transcript-area">
+        <nav class="question-index" aria-label="问题索引" id="question-index" hidden>
+          <div class="question-rail" id="question-rail" aria-hidden="true"></div>
+          <div class="question-panel popover" id="question-panel" inert>
+            <header>
+              <strong>问题索引</strong>
+              <span id="question-count"></span>
+              <button type="button" class="tool-button" id="close-index" aria-label="关闭问题索引"><i class="icon-x" aria-hidden="true"></i></button>
+            </header>
+            <div class="question-list" id="question-list"></div>
+            <footer aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 定位</span><span>拖动可滚动</span><span><kbd>Esc</kbd> 关闭</span></footer>
+          </div>
+        </nav>
+        <div class="chat-scroll" id="chat-scroll" tabindex="-1">
+          <div class="conversation" id="conversation">
+            <section class="welcome" id="welcome">
+              <div class="welcome-mascot" aria-hidden="true">
+                <i class="dragon-ball"></i>
+                <img src="/beerus.png" class="welcome-mark" alt="">
+                <i class="dragon-ball"></i>
+              </div>
+              <h1>今天想聊点什么？</h1>
+            </section>
+            <div id="messages" aria-live="polite"></div>
+          </div>
         </div>
       </div>
       <div class="composer-area">

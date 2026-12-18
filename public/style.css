@@ -523,7 +523,8 @@ i[class^="icon-"] { display: inline-flex; line-height: 1; flex: none; align-item
 }
 .main:has(.welcome:not(.hidden)) #chat-title { display: none; }
 .chat-view { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.chat-scroll { flex: 1; overflow: auto; min-height: 0; outline: none; overscroll-behavior-y: contain; }
+.transcript-area { position: relative; display: flex; flex: 1; min-height: 0; }
+.chat-scroll { flex: 1; overflow: auto; min-width: 0; outline: none; overscroll-behavior-y: contain; }
 .conversation, .composer { width: min(100%, var(--reading-width)); margin-inline: auto; }
 .chat-scroll { padding-inline: var(--gutter); }
 .chat-view:has(.welcome:not(.hidden)) {
@@ -534,7 +535,8 @@ i[class^="icon-"] { display: inline-flex; line-height: 1; flex: none; align-item
 :root[data-theme="mint"] .chat-view:has(.welcome:not(.hidden)) {
   padding-top: clamp(16px, calc(44dvh - 220px), 320px);
 }
-.chat-view:has(.welcome:not(.hidden)) .chat-scroll { flex: none; overflow: visible; }
+.chat-view:has(.welcome:not(.hidden)) .transcript-area { flex: none; }
+.chat-view:has(.welcome:not(.hidden)) .chat-scroll { overflow: visible; }
 .welcome { text-align: center; margin: 0 auto 24px; }
 .welcome-mascot { display: flex; gap: 14px; align-items: center; justify-content: center; margin-bottom: 9px; }
 .welcome-mark { width: 96px; height: 96px; }
@@ -715,6 +717,137 @@ i[class^="icon-"] { display: inline-flex; line-height: 1; flex: none; align-item
   font-size: 11px;
 }
 
+
+/* Question index */
+.index-trigger {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: var(--tint);
+  font-size: 12px;
+  color: var(--secondary);
+}
+.index-trigger i { font-size: 16px; }
+.index-trigger:is(:hover, [aria-expanded="true"]) { color: var(--accent-ink); background: var(--wash); }
+.main:has(#chat-view[hidden]) .index-trigger { display: none; }
+.question-index {
+  position: absolute;
+  z-index: 4;
+  inset: 0 auto 0 clamp(2px, 50% - 440px, 22px);
+  width: 40px;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.question-rail {
+  width: 100%;
+  max-height: calc(100% - 22px);
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+}
+.question-rail button { height: 23px; min-height: 0; display: grid; place-items: center; }
+.question-rail button::before {
+  content: "";
+  height: 2px;
+  width: 15px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 30%, var(--line));
+  transition: width .18s ease, background-color .18s ease;
+}
+.question-rail button:hover::before { width: 21px; background: var(--focus); }
+.question-rail button.current::before { width: 22px; height: 3px; background: var(--accent); }
+.question-panel {
+  position: absolute;
+  left: 100%;
+  width: min(440px, 100cqw - 64px);
+  max-height: min(540px, 100% - 12px);
+  padding: 0 7px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  pointer-events: auto;
+  box-shadow: 0 16px 52px color-mix(in srgb, var(--ink) 10%, transparent), var(--shadow);
+  transform-origin: left center;
+  transition: opacity .16s ease, transform .2s ease;
+}
+.question-panel[inert] {
+  opacity: 0;
+  transform: translateX(-6px) scale(.985);
+  pointer-events: none;
+}
+.question-panel header, .question-panel footer {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 9px 10px;
+  color: var(--muted);
+}
+.question-panel header { gap: 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.question-panel header strong { color: var(--ink); font-size: 15px; font-weight: 650; }
+.question-panel header .tool-button { margin-left: auto; width: 28px; height: 28px; font-size: 16px; }
+.question-list {
+  padding-block: 5px;
+  scroll-padding-block: 5px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--emphasis) transparent;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.question-list button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px 8px 5px;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  border-radius: 9px;
+  color: var(--secondary);
+  outline-offset: -2px;
+}
+.question-list button span:first-child {
+  flex: none;
+  min-width: 2.6em;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-size: 12px;
+  color: var(--muted);
+}
+.question-list button span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.question-rail:hover + .question-panel .question-list button[tabindex="0"]:not([aria-current]),
+.question-list button:is(:hover, :focus-visible) { background: var(--tint); color: var(--accent-ink); }
+.question-list button[aria-current] { background: var(--wash); color: var(--accent-ink); font-weight: 600; }
+.question-list button[aria-current] span:first-child { color: inherit; }
+.question-list.dragging, .question-list.dragging button { cursor: grabbing; }
+.question-panel footer {
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+  font-size: 12px;
+}
+.question-panel kbd { font: inherit; display: inline-block; margin-right: 1px; color: var(--secondary); }
+.question-target .user-message-card { animation: question-highlight 1.9s ease-out; }
+@keyframes question-highlight {
+  0%, 62% { box-shadow: 0 0 0 2px var(--focus), 0 0 0 6px var(--focus-ring); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@container (max-width: 800px) {
+  .index-trigger { padding: 8px; }
+  .index-trigger span, .question-rail, .question-panel footer { display: none; }
+  .question-index { left: 12px; width: calc(100% - 24px); align-items: start; }
+  .question-panel { left: 0; width: min(100%, 440px); max-height: min(540px, 100dvh - 90px); transform-origin: top left; }
+  .question-panel[inert] { transform: translateY(-5px) scale(.985); }
+  .question-list button { min-height: 44px; }
+}
+@media (pointer: coarse), (max-height: 420px) {
+  .question-panel footer { display: none; }
+}
 
 /* Reading and activity */
 #messages:not(:empty) { padding: 24px 0 50px; }

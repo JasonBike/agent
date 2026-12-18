@@ -1,4 +1,5 @@
 import { activityStep } from './activity.js';
+import { createQuestionIndex } from './question-index.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const messages = $('#messages');
@@ -6,6 +7,7 @@ const input = $('#input');
 const form = $('#form');
 const scroll = $('#chat-scroll');
 const newContent = $('#new-content');
+const questions = createQuestionIndex(scroll, jumpToQuestion);
 let followingLatest = true;
 let lastScrollTop = 0;
 const workspaceView = $('#workspace-view');
@@ -802,10 +804,15 @@ async function openConversation(id, { focus = true } = {}) {
   if (focus && !compactLayout.matches) input.focus({ preventScroll: true });
   if (view) void reconnectReply(view);
 }
+function clearTranscript() {
+  questions.clear();
+  messages.replaceChildren();
+}
+
 function renderTranscript(conversation, preservePosition = false) {
   const position = scroll.scrollTop;
   newContent.hidden = true;
-  messages.replaceChildren();
+  clearTranscript();
   const hasMessages = Boolean(conversation?.messages?.length);
   $('#welcome').classList.toggle('hidden', hasMessages);
   if (!hasMessages) return;
@@ -835,6 +842,7 @@ function renderTranscript(conversation, preservePosition = false) {
     scroll.scrollTo({ top: position, behavior: 'instant' });
     signalNewContent();
   } else jumpToLatest();
+  questions.sync();
   return liveView;
 }
 
@@ -1270,7 +1278,7 @@ $('#logout').addEventListener('click', async () => {
   $('#history-action-status').hidden = true;
   selectedAttachments = []; renderAttachmentList();
   newContent.hidden = true;
-  messages.replaceChildren(); $('#history').replaceChildren(); $('#auth-screen').hidden = false; $('#app').classList.add('auth-locked');
+  clearTranscript(); $('#history').replaceChildren(); $('#auth-screen').hidden = false; $('#app').classList.add('auth-locked');
   $('#auth-form').reset(); selectAuthMode('login');
 });
 
@@ -1283,6 +1291,15 @@ function jumpToLatest() {
   newContent.hidden = true;
   scroll.scrollTop = scroll.scrollHeight;
   lastScrollTop = scroll.scrollTop;
+}
+
+function jumpToQuestion(row) {
+  const top = scroll.scrollTop + row.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 24;
+  const atEnd = top >= scroll.scrollHeight - scroll.clientHeight - 2;
+  // Pause following before the first frame of a smooth scroll, even during streaming.
+  followingLatest = atEnd && !contentBelowViewport();
+  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+  scroll.scrollTo({ top, behavior });
 }
 
 function signalNewContent() {
@@ -1298,12 +1315,14 @@ scroll.addEventListener('scroll', () => {
     followingLatest = false;
   }
   lastScrollTop = scroll.scrollTop;
+  questions.sync();
 }, { passive: true });
 
 // Follow changes in rendered height, including images, code blocks and the composer.
 const chatResize = new ResizeObserver(() => {
   if (!scroll.clientHeight || !messages.childElementCount) return;
-  if (followingLatest || !contentBelowViewport()) jumpToLatest();
+  if (followingLatest) jumpToLatest();
+  questions.sync();
 });
 chatResize.observe(messages);
 chatResize.observe(scroll);
@@ -1348,6 +1367,7 @@ function userMessage(text, persist = true, attachments = [], before = null) {
   }
   row.append(card);
   messages.insertBefore(row, before);
+  questions.add(row, text, attachments);
   if (persist && activeConversation) {
     activeConversation.messages.push({ role: 'user', text, attachments });
   }
@@ -1991,7 +2011,7 @@ function reset() {
   closeModelPicker();
   followingLatest = true;
   newContent.hidden = true;
-  rememberSelection(); renderHistory(); messages.replaceChildren();
+  rememberSelection(); renderHistory(); clearTranscript();
   $('#welcome').classList.remove('hidden'); $('#chat-title').textContent = '新对话';
   closeMobileSidebar();
   $('#hint').textContent = '';
@@ -2025,6 +2045,7 @@ function showWorkspacePage(visible, { updateHistory = true, focus = false } = {}
   if (updateHistory && location.pathname !== path) window.history.pushState(null, '', path);
   workspaceView.hidden = !visible;
   $('#chat-view').hidden = visible;
+  questions.close();
   $('#chat-title').hidden = visible;
   const nav = $('#nav-home');
   if (visible) nav.setAttribute('aria-current', 'page');

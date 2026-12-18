@@ -35,6 +35,7 @@ const staticFiles = {
   '/workspace': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/activity.js': ['activity.js', 'text/javascript; charset=utf-8'],
+  '/question-index.js': ['question-index.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/beerus.png': ['beerus.png', 'image/png'],
   '/beerus-garden.webp': ['beerus-garden.webp', 'image/webp'],
