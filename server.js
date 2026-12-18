@@ -11,6 +11,7 @@ import { pipeline } from 'node:stream/promises';
 import hljs from 'highlight.js';
 import { openHistoryStore } from './history-store.js';
 import { openHistoryWriter } from './history-writer.js';
+import { activityStep } from './public/activity.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4173);
@@ -33,6 +34,7 @@ const staticFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/workspace': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/activity.js': ['activity.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/bilu.png': ['bilu.png', 'image/png'],
   '/kitten-meadow.webp': ['kitten-meadow.webp', 'image/webp'],
@@ -123,9 +125,12 @@ function sendToThread(threadId, payload) {
     if (payload.type === 'reasoning-delta') {
       const previous = run.steps.get(payload.itemId);
       run.steps.set(payload.itemId, { ...payload, delta: (previous?.delta || '') + payload.delta });
-    } else if (payload.event?.item && !['agentMessage', 'userMessage'].includes(payload.event.item.type)) {
+    } else if (payload.event?.item && !['agentMessage', 'userMessage', 'agent_message', 'user_message'].includes(payload.event.item.type)) {
       const id = payload.event.item.id;
       const previous = run.steps.get(id);
+      if (previous?.event?.item) {
+        payload.event.item = { ...previous.event.item, ...payload.event.item };
+      }
       run.steps.set(id, previous?.type === 'reasoning-delta' && payload.event.type !== 'item.completed' ? previous : payload);
     }
   }
@@ -189,6 +194,19 @@ function finishHistoryTurn(run, status, error) {
   clearTimeout(run.checkpoint);
   run.saved = (async () => {
     await run.steering?.catch(() => {});
+    // Keep the full count even when the browser disconnects or the detail limit is reached.
+    run.reply.toolCount = 0;
+    run.reply.steps = [];
+    for (const payload of run.steps.values()) {
+      const step = payload.event ? activityStep(payload.event)
+        : { id: payload.itemId, title: '思考过程', detail: payload.delta, isTool: false, status: 'done' };
+      if (step.isTool) run.reply.toolCount++;
+      if (run.reply.steps.length < 50) {
+        if (step.status === 'running') step.status = status === 'completed' ? 'done' : 'interrupted';
+        step.detail = step.detail.slice(0, 4000);
+        run.reply.steps.push(step);
+      }
+    }
     run.reply.status = ['completed', 'interrupted'].includes(status) ? status : 'error';
     run.reply.activity = status === 'completed' ? '已完成' : status === 'interrupted' ? '回复未完成' : '回复失败';
     run.reply.errorDetail = typeof error?.message === 'string' ? error.message.slice(0, 4000) : '';
@@ -317,6 +335,14 @@ function handleAppServerMessage(message) {
   }
   if (message.method === 'item/reasoning/summaryTextDelta' && typeof message.params?.delta === 'string') {
     sendToThread(threadId, { type: 'reasoning-delta', itemId: message.params.itemId, delta: message.params.delta });
+    return;
+  }
+  if (message.method === 'item/commandExecution/outputDelta') {
+    const { itemId, delta } = message.params;
+    const previous = sessions.get(threadId)?.historyTurn?.steps.get(itemId)?.event?.item;
+    if (!previous || typeof delta !== 'string') return;
+    const aggregatedOutput = ((previous.aggregatedOutput || '') + delta).slice(-4000);
+    sendToThread(threadId, { type: 'event', event: { type: 'item.updated', item: { id: itemId, aggregatedOutput } } });
     return;
   }
   const itemEvents = {
@@ -587,6 +613,8 @@ function cleanConversation(value) {
       steps: Array.isArray(message?.steps) ? message.steps.slice(0, 50).map((step) => ({
         id: String(step?.id || '').slice(0, 160),
         title: String(step?.title || '').slice(0, 400),
+        isTool: step?.isTool === true,
+        subject: String(step?.subject || '').slice(0, 180),
         detail: String(step?.detail || '').slice(0, 4000),
         status: String(step?.status || 'done').slice(0, 40),
         startedAtMs: Number(step?.startedAtMs) || null,

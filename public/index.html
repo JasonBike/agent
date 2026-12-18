@@ -336,7 +336,19 @@
 <template id="assistant-template">
   <article class="message assistant">
     <div class="message-heading"><img src="/bilu.png" width="32" height="32" alt=""><strong>比鲁</strong></div>
-    <div class="activity-slot"></div>
+    <section class="activity" aria-label="处理进度">
+      <button class="activity-header" type="button" aria-expanded="false" hidden>
+        <span class="activity-count"></span>
+        <span class="activity-duration"></span>
+        <i class="icon-chevron-down" aria-hidden="true"></i>
+      </button>
+      <div class="activity-current" role="status">
+        <span class="activity-star" aria-hidden="true">✦</span>
+        <span class="activity-label">正在准备</span>
+        <span class="activity-subject"></span>
+      </div>
+      <div class="activity-list" hidden></div>
+    </section>
     <div class="answer"></div>
     <div class="approval-slot" aria-live="polite"></div>
     <footer class="message-footer"><span class="message-meta"></span></footer>

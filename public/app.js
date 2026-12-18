@@ -1,3 +1,5 @@
+import { activityStep } from './activity.js';
+
 const $ = (selector, root = document) => root.querySelector(selector);
 const messages = $('#messages');
 const input = $('#input');
@@ -815,7 +817,8 @@ function renderTranscript(conversation, preservePosition = false) {
     }
     const live = runningConversationIds.has(conversation.id) && message === conversation.messages.at(-1);
     const view = assistantMessage(null, live);
-    for (const step of message.steps || []) addStep(view, step.id, step.title, step.detail, step.status, { startedAtMs: step.startedAtMs, completedAtMs: step.completedAtMs, durationMs: step.durationMs });
+    for (const step of message.steps || []) addStep(view, step);
+    view.toolCount = Math.max(view.toolCount, message.toolCount || 0);
     renderMarkdown(view.answer, message.text || '');
     if (message.errorDetail) appendErrorDetails(view.answer, message.errorDetail);
     if (!live) addReplyCopy(view, message.text);
@@ -823,7 +826,6 @@ function renderTranscript(conversation, preservePosition = false) {
     const incomplete = message.status === 'running' || message.status === 'interrupted';
     setActivity(view, live ? '正在接回回复' : incomplete ? '回复未完成' : message.activity || '已完成', live);
     if (!live && !view.steps.size && (!message.status || message.status === 'completed')) view.activity.remove();
-    view.activity.open = false;
     if (live) {
       view.record = message;
       liveView = view;
@@ -1365,14 +1367,31 @@ function createConversationId() {
 }
 function assistantMessage(record = null, running = true) {
   const row = $('#assistant-template').content.firstElementChild.cloneNode(true);
-  const activity = document.createElement('details'); activity.className = 'activity running';
-  activity.innerHTML = '<summary class="activity-header"><i class="icon-paw-print" aria-hidden="true"></i><span class="activity-label">正在准备</span><span class="activity-count"></span><span class="activity-duration"></span><i class="icon-chevron-down" aria-hidden="true"></i></summary><div class="activity-list"></div>';
-  $('.activity-slot', row).append(activity); messages.append(row);
+  const activity = $('.activity', row);
+  const header = $('.activity-header', activity);
+  messages.append(row);
   const view = { row, activity, list: $('.activity-list', activity), answer: $('.answer', row), meta: $('.message-meta', row),
     approvals: new Map(), steps: new Map(), stepTiming: new Map(), messageParts: new Map(), record,
+    toolCount: 0, activeTools: new Map(), writing: false,
     activityElapsedMs: 0, activityStartedAt: running ? Date.now() : null, timer: null };
-  if (running) view.timer = setInterval(() => updateTimers(view), 100);
+  header.addEventListener('click', () => toggleActivity(view, view.list.hidden));
   return view;
+}
+
+function toggleActivity(view, expanded) {
+  view.list.hidden = !expanded;
+  $('.activity-header', view.activity).setAttribute('aria-expanded', String(expanded));
+  if (expanded) updateTimers(view);
+  else {
+    for (const step of view.list.querySelectorAll('details[open]')) step.open = false;
+  }
+}
+
+function startReplyOutput(view) {
+  if (view.writing) return;
+  view.writing = true;
+  toggleActivity(view, false);
+  $('.activity-current', view.activity).hidden = true;
 }
 function formatDuration(milliseconds) {
   const seconds = Math.max(0, milliseconds) / 1000;
@@ -1384,12 +1403,13 @@ function updateTimers(view) {
   const now = Date.now();
   const currentRunMs = view.activityStartedAt === null ? 0 : now - view.activityStartedAt;
   const totalMs = view.activityElapsedMs + currentRunMs;
-  $('.activity-duration', view.activity).textContent = totalMs ? formatDuration(totalMs) : '';
+  $('.activity-duration', view.activity).textContent = totalMs >= 1000 ? formatDuration(totalMs) : '';
+  if (view.list.hidden) return;
   for (const [id, timing] of view.stepTiming) {
     const element = view.steps.get(id);
-    if (!element || timing.startedAtMs === null) continue;
+    if (!element || (timing.startedAtMs == null && timing.durationMs == null)) continue;
     const elapsed = timing.durationMs ?? Math.max(0, (timing.completedAtMs ?? now) - timing.startedAtMs);
-    $('.step-duration', element).textContent = formatDuration(elapsed);
+    $('.step-duration', element).textContent = elapsed >= 1000 ? formatDuration(elapsed) : '';
   }
 }
 function friendlyActivity(text) {
@@ -1402,34 +1422,42 @@ function friendlyActivity(text) {
   };
   return knownLabels[text] || text;
 }
-function friendlyStepTitle(title) {
-  const knownTitles = {
-    '思考过程': '思考中',
-    '执行命令': '执行操作',
-    '文件变更': '更新内容',
-    '任务计划': '整理步骤',
-    '运行错误': '遇到问题',
-  };
-  if (knownTitles[title]) return knownTitles[title];
-  if (String(title).startsWith('调用工具')) return '整理信息';
-  return title;
-}
 function setActivity(view, text, running = true) {
   text = friendlyActivity(text);
+  if (view.approvals.size && running) {
+    text = '需要你选择';
+    running = false;
+  }
   const now = Date.now();
   if (view.activityStartedAt !== null && !running) {
     view.activityElapsedMs += now - view.activityStartedAt;
     view.activityStartedAt = null;
   } else if (view.activityStartedAt === null && running) view.activityStartedAt = now;
-  $('.activity-label', view.activity).textContent = text;
-  view.activity.classList.toggle('running', running);
+  const header = $('.activity-header', view.activity);
+  header.hidden = !view.steps.size && !view.toolCount;
+  $('.activity-count', view.activity).textContent = view.toolCount ? `已使用 ${view.toolCount} 次工具` : '处理过程';
+  const current = $('.activity-current', view.activity);
+  const tool = running && [...view.activeTools.values()].at(-1);
+  const waiting = text === '需要你选择';
+  current.hidden = running ? view.writing || (!tool && text === '正在继续')
+    : text === '已完成' || text === '正在保存回复';
+  $('.activity-label', current).textContent = tool ? `正在${tool.title}` : text;
+  const subject = $('.activity-subject', current);
+  subject.textContent = tool?.subject || '';
+  subject.title = subject.textContent;
+  view.activity.classList.toggle('running', running && !view.writing);
+  view.activity.classList.toggle('waiting', waiting);
   updateTimers(view);
-  if (running && !view.timer) view.timer = setInterval(() => updateTimers(view), 100);
+  if (running && !view.timer) view.timer = setInterval(() => updateTimers(view), 1000);
   if (!running && view.timer) { clearInterval(view.timer); view.timer = null; updateTimers(view); }
   if (view.record) view.record.activity = text;
 }
-function addStep(view, id, title, detail = '', status = 'done', incomingTiming = {}) {
-  title = friendlyStepTitle(title);
+// Records saved before tool types were stored only have their display titles.
+const legacyTools = new Set(['执行操作', '执行命令', '更新内容', '文件变更', '查找资料', '查看内容', '整理信息', '生成图片']);
+
+function addStep(view, data) {
+  const { id, title, subject = '', status = 'done', startedAtMs, completedAtMs, durationMs } = data;
+  const isTool = data.isTool ?? (legacyTools.has(title) || title?.startsWith('调用工具'));
   let step = view.steps.get(id);
   if (!step) {
     step = document.createElement('details'); step.className = 'step';
@@ -1438,29 +1466,44 @@ function addStep(view, id, title, detail = '', status = 'done', incomingTiming =
     const label = document.createElement('span'); label.className = 'step-label';
     const duration = document.createElement('span'); duration.className = 'step-duration';
     summary.append(dot, label, duration); step.append(summary); view.list.append(step); view.steps.set(id, step);
+    if (isTool) view.toolCount++;
   }
-  $('.step-dot', step).textContent = status === 'running' ? '◌' : status === 'error' ? '!' : '✓';
-  $('.step-label', step).textContent = title;
+  if (isTool && status === 'running') view.activeTools.set(id, data);
+  else if (view.activeTools.delete(id) && !view.activeTools.size) toggleActivity(view, false);
+  $('.step-dot', step).textContent = status === 'running' ? '◌' : status === 'error' ? '!' : status === 'interrupted' ? '–' : '✓';
+  $('.step-label', step).textContent = subject ? `${title} · ${subject}` : title;
   const previousTiming = view.stepTiming.get(id) || {};
   const timing = { ...previousTiming };
-  for (const [key, value] of Object.entries(incomingTiming)) if (value !== null && value !== undefined) timing[key] = value;
+  for (const [key, value] of Object.entries({ startedAtMs, completedAtMs, durationMs })) if (value != null) timing[key] = value;
   if (status === 'running' && timing.startedAtMs == null) timing.startedAtMs = Date.now();
   if (status !== 'running' && timing.startedAtMs != null && timing.durationMs == null) timing.completedAtMs = timing.completedAtMs || Date.now();
   view.stepTiming.set(id, timing);
-  updateTimers(view);
+  let content = $('.step-content', step);
+  const detail = data.detail || content?.textContent || '';
+  step.inert = !detail;
+  if (detail) {
+    if (!content) {
+      content = document.createElement('div');
+      content.className = 'step-content';
+      step.append(content);
+    }
+    content.textContent = detail;
+  }
   if (view.record) {
     const existing = view.record.steps.find((item) => item.id === id);
-    const savedTiming = { startedAtMs: timing.startedAtMs || null, completedAtMs: timing.completedAtMs || null, durationMs: timing.durationMs || null };
-    if (existing) Object.assign(existing, { title, detail, status, ...savedTiming });
-    else view.record.steps.push({ id, title, detail, status, ...savedTiming });
+    const saved = { id, title, isTool, subject, detail, status, ...timing };
+    if (existing) Object.assign(existing, saved);
+    else view.record.steps.push(saved);
+    view.record.toolCount = view.toolCount;
+    signalNewContent();
   }
-  let content = $('.step-content', step);
-  if (detail) { if (!content) { content = document.createElement('div'); content.className = 'step-content'; step.append(content); } content.textContent = detail; }
-  $('.activity-count', view.activity).textContent = `${view.steps.size} 步`;
-  if (view.record) signalNewContent();
 }
 function finish(view, label = '已完成') {
-  setActivity(view, label, false); view.activity.open = false;
+  for (const step of view.record?.steps || []) {
+    if (step.status === 'running') addStep(view, { ...step, status: label === '已完成' ? 'done' : 'interrupted' });
+  }
+  setActivity(view, label, false);
+  toggleActivity(view, false);
   view.meta.textContent = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   if (view.record) view.record.meta = view.meta.textContent;
   signalNewContent();
@@ -1560,30 +1603,9 @@ function createReplyPlayback(target) {
 
 function renderMessageParts(view) {
   const text = [...view.messageParts.values()].filter(Boolean).join('\n\n');
+  if (text && text !== view.record.text) startReplyOutput(view);
   view.playback.update(text);
   if (view.record) view.record.text = text;
-}
-function eventDetail(item) {
-  const typeMap = { agentMessage: 'agent_message', commandExecution: 'command_execution', fileChange: 'file_change', mcpToolCall: 'mcp_tool_call', webSearch: 'web_search', todoList: 'todo_list', imageGeneration: 'image_generation' };
-  const type = typeMap[item.type] || item.type;
-  if (type === 'agent_message') return ['回复', item.text || ''];
-  if (type === 'reasoning') {
-    const summary = Array.isArray(item.summary) ? item.summary.map((part) => part.text || part.summary || '').filter(Boolean).join('\n') : item.summary;
-    const content = Array.isArray(item.content) ? item.content.map((part) => part.text || '').filter(Boolean).join('\n') : item.content;
-    return ['思考中', summary || content || item.text || '正在整理思路。'];
-  }
-  if (type === 'command_execution') return ['执行操作', [item.command && `操作内容：${item.command}`, item.cwd && `位置：${item.cwd}`, item.aggregatedOutput || item.aggregated_output, (item.exitCode ?? item.exit_code) != null && `结果：${item.exitCode ?? item.exit_code}`].filter(Boolean).join('\n\n')];
-  if (type === 'mcp_tool_call') {
-    const toolName = String(item.tool || '');
-    const title = /search|browser|web/i.test(toolName) ? '查找资料' : /file|read/i.test(toolName) ? '查看内容' : '整理信息';
-    return [title, JSON.stringify({ arguments: item.arguments, result: item.result, error: item.error }, null, 2)];
-  }
-  if (type === 'web_search') return ['查找资料', item.query || ''];
-  if (type === 'image_generation') return ['生成图片', item.prompt || item.description || ''];
-  if (type === 'file_change') return ['更新内容', JSON.stringify(item.changes || item, null, 2)];
-  if (type === 'todo_list') return ['整理步骤', JSON.stringify(item.items || item, null, 2)];
-  if (type === 'error') return ['遇到问题', item.message || ''];
-  return ['处理内容', JSON.stringify(item, null, 2)];
 }
 function collapseApproval(view, requestId, decision) {
   const card = view.approvals.get(requestId);
@@ -1733,8 +1755,9 @@ async function readCodexStream(view, response) {
       }
       if (payload.type === 'reasoning-delta') {
         const current = view.steps.get(payload.itemId);
-        const detail = ($('.step-content', current)?.textContent || '') + payload.delta;
-        addStep(view, payload.itemId, '思考过程', detail, 'running');
+        const detail = (current?.querySelector('.step-content')?.textContent || '') + payload.delta;
+        view.writing = false;
+        addStep(view, { id: payload.itemId, title: '思考过程', detail, status: 'running', isTool: false });
         setActivity(view, '正在思考');
         continue;
       }
@@ -1758,6 +1781,7 @@ async function readCodexStream(view, response) {
       if (event.type === 'turn.completed') {
         runningTurn = null;
         setBusy(true);
+        toggleActivity(view, false);
         setActivity(view, '正在保存回复', false);
       }
       if (event.type === 'turn.failed' || event.type === 'error') {
@@ -1767,19 +1791,17 @@ async function readCodexStream(view, response) {
       if (!event.item) continue;
       const item = event.item;
       if (item.type === 'userMessage' || item.type === 'user_message') continue;
-      const [title, detail] = eventDetail(item);
       if (item.type === 'agentMessage' || item.type === 'agent_message') {
         if (item.text) { view.messageParts.set(item.id, item.text); renderMessageParts(view); }
         continue;
       }
-      const running = !['item/completed', 'item.completed'].includes(event.type);
-      const error = item.status === 'failed' || item.status === 'declined' || item.type === 'error';
-      addStep(view, item.id || `${item.type}-${view.steps.size}`, title, detail, error ? 'error' : running ? 'running' : 'done', {
-        startedAtMs: item.startedAtMs,
-        completedAtMs: item.completedAtMs,
-        durationMs: item.durationMs ?? item.duration_ms,
-      });
-      setActivity(view, running ? (title === '思考中' ? '正在思考' : `正在${title}`) : '正在继续');
+      const step = activityStep(event);
+      step.id ??= `${item.type}-${view.steps.size}`;
+      const running = step.status === 'running';
+      if (running && !view.steps.has(step.id)) view.writing = false;
+      addStep(view, step);
+      const label = item.type === 'reasoning' ? '正在思考' : `正在${step.title}`;
+      setActivity(view, running ? label : '正在继续');
     }
   }
   if (streamError) throw streamError;
