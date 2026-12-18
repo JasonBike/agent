@@ -390,7 +390,7 @@ async function startAppServer() {
     }
     streams.clear();
   });
-  await rpc('initialize', { clientInfo: { name: 'agentweb', title: '比鲁斯', version: '1.0.0' } });
+  await rpc('initialize', { clientInfo: { name: 'agentweb', title: '比鲁', version: '1.0.0' } });
   notify('initialized', {});
 }
 
@@ -1098,16 +1098,16 @@ function serveSharedConversation(response, token) {
   const escape = (text) => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
   const title = shared ? escape(shared.title) : '分享已撤销或链接无效';
   const transcript = shared?.messages.map(({ role, text }) =>
-    `<article class="${role === 'user' ? 'question' : 'reply'}"><h2>${role === 'user' ? '用户' : '比鲁斯'}</h2><p>${escape(text)}</p></article>`).join('') || '';
+    `<article class="${role === 'user' ? 'question' : 'reply'}"><h2>${role === 'user' ? '用户' : '比鲁'}</h2><p>${escape(text)}</p></article>`).join('') || '';
   response.writeHead(shared ? 200 : 404, {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
     'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow',
     'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'",
   });
   response.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${title} · 比鲁斯</title><link rel="icon" href="/beerus.png"><link rel="stylesheet" href="/style.css">
+    <title>${title} · 比鲁</title><link rel="icon" href="/beerus.png"><link rel="stylesheet" href="/style.css">
     <body class="shared-page"><main>
-      <header><span class="wordmark"><img src="/beerus.png" alt="">比鲁斯</span>只读分享</header>
+      <header><span class="wordmark"><img src="/beerus.png" alt="">比鲁</span>只读分享</header>
       <h1>${title}</h1>${transcript}
     </main></body></html>`);
 }

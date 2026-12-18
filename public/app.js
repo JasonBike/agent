@@ -658,7 +658,7 @@ function showArchivedTranscript(conversation) {
   for (const message of conversation.messages) {
     const article = document.createElement('article');
     const byline = document.createElement('h3');
-    byline.textContent = message.role === 'user' ? '你' : 'Codex';
+    byline.textContent = message.role === 'user' ? '你' : '比鲁';
     const content = document.createElement('div');
     content.className = 'answer';
     if (message.role === 'user') content.textContent = message.text;
@@ -1179,7 +1179,7 @@ function selectAuthMode(mode) {
   $('#auth-password').autocomplete = registering ? 'new-password' : 'current-password';
   $('#auth-password').placeholder = registering ? '至少 8 位' : '请输入密码';
   $('#auth-heading').textContent = registering ? '创建账户' : '欢迎回来';
-  $('#auth-subtitle').textContent = registering ? '使用邀请码加入比鲁斯' : '登录比鲁斯，继续你的对话';
+  $('#auth-subtitle').textContent = registering ? '使用邀请码加入比鲁' : '登录比鲁，继续你的对话';
   $('#auth-submit span').textContent = registering ? '创建账户' : '登录';
   $('#auth-error').hidden = true;
 }
@@ -1252,7 +1252,7 @@ $('#logout').addEventListener('click', async () => {
   closeConversationMenu();
   $('#welcome').classList.remove('hidden');
   $('#chat-title').textContent = '新对话';
-  document.title = '比鲁斯';
+  document.title = '比鲁';
   $('#hint').textContent = '';
   $('#archive-transcript').replaceChildren();
   window.history.replaceState(null, '', '/');
@@ -2053,7 +2053,7 @@ function showWorkspacePage(visible, { updateHistory = true, focus = false } = {}
   closeMobileSidebar();
   closeModelPicker();
   renderHistory();
-  document.title = visible ? '我的空间 · 比鲁斯' : '比鲁斯';
+  document.title = visible ? '我的空间 · 比鲁' : '比鲁';
   if (visible) {
     syncWorkspacePreferences();
     void loadWorkspaceSummary();
