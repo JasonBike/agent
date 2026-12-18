@@ -1,4 +1,4 @@
-# 比鲁
+# 比鲁斯
 
 A local Codex workspace with streamed activity, collapsible steps, and real approval cards.
 

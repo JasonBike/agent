@@ -1,4 +1,4 @@
-/* 比鲁 · Palette shared by the sign-in, conversation and workspace views */
+/* 比鲁斯 · Palette shared by the sign-in, conversation and workspace views */
 :root {
   color-scheme: light;
   --ink: #203932;
@@ -60,7 +60,7 @@
   --chart-output: #49a39d;
   --shadow-tint: #94512214;
   --scrim: #4123184d;
-  --scene: url("/kitten-meadow.webp");
+  --scene: url("/beerus-garden.webp");
 }
 
 :root[data-theme="night"] {
@@ -88,7 +88,7 @@
   --danger-bg: #46293e;
   --shadow-tint: #05081836;
   --scrim: #03051e85;
-  --scene: url("/moonlit-lake.webp");
+  --scene: url("/beerus-lake.webp");
 }
 
 * { box-sizing: border-box; }
@@ -211,11 +211,28 @@ i[class^="icon-"] { display: inline-flex; line-height: 1; flex: none; align-item
   background: white center / cover;
   border-bottom: 1px solid var(--line);
 }
-[data-skin="garden"] .theme-preview { background-image: url("/kitten-meadow.webp"); }
-[data-skin="night"] .theme-preview { background-image: url("/moonlit-lake.webp"); }
+[data-skin="garden"] .theme-preview { background-image: url("/beerus-garden.webp"); }
+[data-skin="night"] .theme-preview { background-image: url("/beerus-lake.webp"); }
 .theme-preview img { width: 31%; }
-.theme-preview i { color: #179475; transform: rotate(-25deg); }
-.theme-preview i:last-child { transform: rotate(25deg); }
+.dragon-ball {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 23%, #fffbdc 5%, #ffdc69 13%, #ffb126 47%, #fa8113 72%, #ffce56 85%);
+  box-shadow: inset 0 0 0 1px #d5691670;
+  color: #c93117;
+  font: normal 24px/1 system-ui, sans-serif;
+}
+.dragon-ball::before { content: "★"; font-size: .55em; }
+.dragon-ball:last-child::before {
+  content: "★★\A★★";
+  white-space: pre;
+  font-size: .3em;
+}
+.theme-preview .dragon-ball { font-size: 15px; }
 
 /* Sign-in */
 .auth-screen {
@@ -500,8 +517,8 @@ i[class^="icon-"] { display: inline-flex; line-height: 1; flex: none; align-item
   background: var(--sky);
 }
 .chat-view:has(.welcome:not(.hidden))::before {
-  /* Keep the kittens below the composer on shorter, wider screens. */
-  background-position: center calc(100% + clamp(0px, 29cqw - 48dvh + 70px, 5cqw));
+  /* Keep the illustration below the composer on shorter, wider screens. */
+  background-position: center calc(100% + clamp(0px, 29cqw - 48dvh + 70px, 3.5cqw));
   mask-image: linear-gradient(to top, black 0 min(42dvh, 45cqw), transparent min(84dvh, 66cqw));
 }
 .main:has(.welcome:not(.hidden)) #chat-title { display: none; }
@@ -520,10 +537,9 @@ i[class^="icon-"] { display: inline-flex; line-height: 1; flex: none; align-item
 .chat-view:has(.welcome:not(.hidden)) .chat-scroll { flex: none; overflow: visible; }
 .welcome { text-align: center; margin: 0 auto 24px; }
 .welcome-mascot { display: flex; gap: 14px; align-items: center; justify-content: center; margin-bottom: 9px; }
-.welcome-mark { width: 96px; height: 96px; transition: transform .25s ease-out; }
-.welcome-mark:hover { transform: rotate(-7deg) scale(1.06); }
-.welcome-mascot i { color: var(--accent); font-size: 20px; transform: translateY(10px) rotate(-25deg); }
-.welcome-mascot i:last-child { transform: translateY(-10px) rotate(25deg); }
+.welcome-mark { width: 96px; height: 96px; }
+.welcome-mascot .dragon-ball:first-child { transform: translateY(11px) rotate(-14deg); }
+.welcome-mascot .dragon-ball:last-child { transform: translateY(-10px) rotate(12deg); }
 .welcome h1 { font-weight: 680; color: var(--ink); letter-spacing: .01em; line-height: 1.35; font-size: clamp(26px, 2.35vw, 36px); }
 .chat-view:has(.welcome:not(.hidden)) .composer-area { padding-top: 0; }
 .chat-view:has(.welcome:not(.hidden)) .composer {
@@ -1262,7 +1278,7 @@ dialog h2 { font-size: 18px; font-weight: 630; overflow-wrap: anywhere; }
   .theme-options { grid-template-columns: 1fr; gap: 10px; }
   .theme-options button { display: flex; align-items: center; }
   .theme-preview { width: 35%; border: none; border-right: 1px solid var(--line); }
-  .theme-preview i { font-size: 11px; }
+  .theme-preview .dragon-ball { font-size: 11px; }
   .auth-screen {
     padding-bottom: 29vw;
   }
