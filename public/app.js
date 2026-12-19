@@ -1,5 +1,6 @@
 import { activityStep } from './activity.js';
 import { createQuestionIndex } from './question-index.js';
+import { setCatPose, startReplyCat } from './bilu.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const messages = $('#messages');
@@ -1390,7 +1391,8 @@ function assistantMessage(record = null, running = true) {
   const activity = $('.activity', row);
   const header = $('.activity-header', activity);
   messages.append(row);
-  const view = { row, activity, header, list: $('.activity-list', activity), answer: $('.answer', row), meta: $('.message-meta', row),
+  const view = { row, activity, header, cat: running ? startReplyCat(row) : null,
+    list: $('.activity-list', activity), answer: $('.answer', row), meta: $('.message-meta', row),
     approvals: new Map(), steps: new Map(), stepTiming: new Map(), messageParts: new Map(), record,
     toolCount: 0, activeTools: new Map(), writing: false,
     activityElapsedMs: 0, activityStartedAt: running ? Date.now() : null, timer: null };
@@ -1421,6 +1423,7 @@ function toggleActivity(view, expanded) {
 function startReplyOutput(view) {
   if (view.writing) return;
   view.writing = true;
+  if (!view.approvals.size) setCatPose(view, 'typing');
   view.activity.classList.remove('running');
   toggleActivity(view, false);
   $('.activity-current', view.activity).hidden = true;
@@ -1472,6 +1475,8 @@ function setActivity(view, text, running = true) {
   $('.activity-count', view.activity).textContent = view.toolCount ? `已使用 ${view.toolCount} 次工具` : '';
   const current = $('.activity-current', view.activity);
   const waiting = text === '需要你选择';
+  if (waiting) setCatPose(view, 'waiting');
+  else if (running) setCatPose(view, view.activeTools.size || view.writing ? 'typing' : 'thinking');
   current.hidden = running ? view.writing || view.activeTools.size > 0 || text === '正在继续'
     : text === '已完成' || text === '正在保存回复';
   $('.activity-label', current).textContent = text;
@@ -1549,6 +1554,7 @@ function finish(view, label = '已完成') {
     if (step.status === 'running') addStep(view, { ...step, status: label === '已完成' ? 'done' : 'interrupted' });
   }
   setActivity(view, label, false);
+  setCatPose(view, label === '已完成' ? 'happy' : 'idle');
   toggleActivity(view, false);
   view.meta.textContent = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   if (view.record) view.record.meta = view.meta.textContent;
@@ -1962,6 +1968,7 @@ async function followReply(view, openConnection) {
     appendErrorDetails(view.answer, record.errorDetail);
   } finally {
     view.playback.dispose();
+    setCatPose(view, 'idle');
     controller?.abort();
     controller = null;
     runningTurn = null;

@@ -37,10 +37,15 @@ const staticFiles = {
   '/activity.js': ['activity.js', 'text/javascript; charset=utf-8'],
   '/question-index.js': ['question-index.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
-  '/beerus.png': ['beerus.png', 'image/png'],
-  '/beerus-garden.webp': ['beerus-garden.webp', 'image/webp'],
-  '/beerus-lake.webp': ['beerus-lake.webp', 'image/webp'],
-  '/beerus-nap.webp': ['beerus-nap.webp', 'image/webp'],
+  '/bilu.png': ['bilu.png', 'image/png'],
+  '/bilu-garden.webp': ['bilu-garden.webp', 'image/webp'],
+  '/bilu-lake.webp': ['bilu-lake.webp', 'image/webp'],
+  '/bilu.js': ['bilu.js', 'text/javascript; charset=utf-8'],
+  '/bilu.svg': ['bilu.svg', 'image/svg+xml'],
+  '/bilu-sleep.webp': ['bilu-sleep.webp', 'image/webp'],
+  '/bilu-sleep-still.webp': ['bilu-sleep-still.webp', 'image/webp'],
+  '/bilu-knead.webp': ['bilu-knead.webp', 'image/webp'],
+  '/bilu-knead-still.webp': ['bilu-knead-still.webp', 'image/webp'],
 };
 const vendorFiles = {
   '/vendor/lucide.css': ['lucide-static/font/lucide.css', 'text/css; charset=utf-8'],
@@ -1105,9 +1110,9 @@ function serveSharedConversation(response, token) {
     'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'",
   });
   response.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${title} · 比鲁</title><link rel="icon" href="/beerus.png"><link rel="stylesheet" href="/style.css">
+    <title>${title} · 比鲁</title><link rel="icon" href="/bilu.png"><link rel="stylesheet" href="/style.css">
     <body class="shared-page"><main>
-      <header><span class="wordmark"><img src="/beerus.png" alt="">比鲁</span>只读分享</header>
+      <header><span class="wordmark"><img src="/bilu.png" alt="">比鲁</span>只读分享</header>
       <h1>${title}</h1>${transcript}
     </main></body></html>`);
 }

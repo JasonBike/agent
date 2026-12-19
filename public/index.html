@@ -10,7 +10,7 @@
       document.documentElement.dataset.theme = localStorage.getItem('bilu:theme') || 'mint';
     } catch { /* The default theme works without browser storage. */ }
   </script>
-  <link rel="icon" type="image/png" href="/beerus.png">
+  <link rel="icon" type="image/png" href="/bilu.png">
   <link rel="stylesheet" href="/vendor/lucide.css">
   <link rel="stylesheet" href="/vendor/katex.min.css">
   <link rel="stylesheet" href="/vendor/texmath.css">
@@ -19,12 +19,15 @@
 </head>
 <body>
 <section class="auth-screen" id="auth-screen" aria-labelledby="auth-heading" hidden>
-  <div class="wordmark auth-brand"><img src="/beerus.png" alt="">比鲁</div>
+  <div class="wordmark auth-brand"><img src="/bilu.png" alt="">比鲁</div>
   <button type="button" class="theme-trigger auth-theme" aria-haspopup="dialog" aria-controls="theme-dialog">
     <i class="icon-palette" aria-hidden="true"></i>换肤
   </button>
   <div class="auth-card">
-    <img class="napping-cat" src="/beerus-nap.webp" width="150" height="100" alt="">
+    <picture class="napping-cat">
+      <source media="(prefers-reduced-motion: reduce)" srcset="/bilu-sleep-still.webp">
+      <img src="/bilu-sleep.webp" width="180" height="96" alt="" loading="lazy">
+    </picture>
     <h1 id="auth-heading">欢迎回来</h1>
     <p id="auth-subtitle">登录比鲁，继续你的对话</p>
     <form id="auth-form" class="auth-form">
@@ -61,7 +64,7 @@
 <div class="app auth-locked" id="app">
   <aside class="sidebar" id="sidebar" aria-label="会话侧栏">
     <header class="sidebar-head">
-      <div class="wordmark"><img src="/beerus.png" alt="">比鲁</div>
+      <div class="wordmark"><bilu-cat data-pose="idle" aria-hidden="true"><img src="/bilu.png" alt=""></bilu-cat>比鲁</div>
       <button class="tool-button" aria-label="收起侧栏" title="收起侧栏" id="close-sidebar"><i class="icon-panel-left-close" aria-hidden="true"></i></button>
     </header>
     <button class="new-chat" id="new-chat"><i class="icon-square-pen" aria-hidden="true"></i>新对话<kbd>⌘ K</kbd></button>
@@ -145,11 +148,9 @@
         <div class="chat-scroll" id="chat-scroll" tabindex="-1">
           <div class="conversation" id="conversation">
             <section class="welcome" id="welcome">
-              <div class="welcome-mascot" aria-hidden="true">
-                <i class="dragon-ball"></i>
-                <img src="/beerus.png" class="welcome-mark" alt="">
-                <i class="dragon-ball"></i>
-              </div>
+              <button type="button" class="welcome-mascot" aria-label="摸摸比鲁" title="摸摸比鲁">
+                <bilu-cat data-pose="idle" aria-hidden="true"><img src="/bilu.png" alt=""></bilu-cat>
+              </button>
               <h1>今天想聊点什么？</h1>
             </section>
             <div id="messages" aria-live="polite"></div>
@@ -211,7 +212,12 @@
     <section class="space-view" id="workspace-view" aria-labelledby="workspace-title" hidden>
       <div class="space-container">
         <header class="space-hero">
-          <h1 id="workspace-title" tabindex="-1">我的空间<img src="/beerus-nap.webp" width="96" height="64" alt=""></h1>
+          <h1 id="workspace-title" tabindex="-1">我的空间
+            <picture>
+              <source media="(prefers-reduced-motion: reduce)" srcset="/bilu-knead-still.webp">
+              <img src="/bilu-knead.webp" width="76" height="76" alt="" loading="lazy">
+            </picture>
+          </h1>
           <div class="space-actions">
             <a class="space-back" id="open-admin" href="/admin" target="_blank" rel="noopener" hidden>
               <i class="icon-shield-check" aria-hidden="true"></i>管理面板
@@ -301,7 +307,7 @@
   </header>
   <div class="theme-options">
     <button type="button" data-skin="mint">
-      <span class="theme-preview" aria-hidden="true"><i class="dragon-ball"></i><img src="/beerus.png" alt=""><i class="dragon-ball"></i></span>
+      <span class="theme-preview" aria-hidden="true"><img src="/bilu.png" alt=""></span>
       <span class="theme-label">薄荷白</span>
     </button>
     <button type="button" data-skin="garden">
@@ -352,7 +358,7 @@
 </dialog>
 <template id="assistant-template">
   <article class="message assistant">
-    <div class="message-heading"><img src="/beerus.png" width="32" height="32" alt=""><strong>比鲁</strong></div>
+    <div class="message-heading"><img src="/bilu.png" width="32" height="32" alt=""><strong>比鲁</strong></div>
     <section class="activity" aria-label="处理进度">
       <button class="activity-header" type="button" aria-expanded="false" hidden>
         <i class="icon-sparkles activity-star" aria-hidden="true"></i>
