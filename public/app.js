@@ -17,16 +17,19 @@ const sidebar = $('#sidebar');
 const compactLayout = window.matchMedia('(max-width: 800px)');
 const archiveDirectory = $('#archive-directory');
 const attachmentDialog = $('#attachment-dialog');
-let controller = null;
-let busy = false;
+// Only the selected conversation subscribes to a stream. The server owns the turn.
+let activeReply = null;
+const pendingStarts = new Map();
+const pendingSteers = new Map();
 let availableModels = [];
 let conversations = [];
-let runningConversationIds = new Set();
+let backgroundReplies = new Map();
+let statusTimer;
+let statusRequest;
 let currentUser = null;
 let authMode = 'login';
 let activeConversationId = null;
 let activeConversation = null;
-let codexSessionId = null;
 const pendingHistory = new Map();
 let historySave = Promise.resolve(true);
 let historyLoading = false;
@@ -42,8 +45,6 @@ let archivePreviewRequest = null;
 let archiveSearchTimer = null;
 let archiveNextOffset = null;
 const drafts = new Map();
-let runningTurn = null;
-let steerPending = false;
 let usageUpdatedAt = null;
 let selectedAttachments = [];
 let uploadingCount = 0;
@@ -304,12 +305,10 @@ async function highlightCodeBlocks(target) {
   }));
 }
 
-function queueConversationSave() {
-  if (!activeConversation) return;
-  const reply = activeConversation.messages.at(-1);
+function queueConversationSave({ conversation, record: reply }) {
   const steps = reply.steps.slice(0, 50).map(step => ({ ...step, detail: step.detail.slice(0, 4000) }));
-  pendingHistory.set(activeConversation.id, {
-    revision: activeConversation.revision, activity: reply.activity, meta: reply.meta, steps,
+  pendingHistory.set(conversation.id, {
+    revision: conversation.revision, activity: reply.activity, meta: reply.meta, steps,
   });
 }
 
@@ -327,13 +326,13 @@ function flushHistory() {
         if (response.status === 409) { conflict = true; continue; }
         if (!response.ok) throw new Error('无法同步回复详情');
         const { revision } = await response.json();
-        if (activeConversation?.id === id) activeConversation.revision = revision;
+        if (activeConversation?.id === id && activeConversation.revision === details.revision) activeConversation.revision = revision;
       } catch {
         pendingHistory.set(id, details);
       }
     }
     $('#history-save-status').hidden = !pendingHistory.size;
-    if (conflict) showHistoryMessage('对话已更新，重新打开可查看最新内容。');
+    if (conflict) showHistoryAction('对话已更新，重新打开可查看最新内容。');
     return !pendingHistory.size;
   });
   return historySave;
@@ -391,7 +390,7 @@ async function loadConversationHistory() {
     return;
   }
   await loadHistoryPage();
-  if (!workspaceView.hidden || !currentUser || busy) return;
+  if (!workspaceView.hidden || !currentUser || activeReply) return;
   const id = activeConversationId ?? conversations[0]?.id;
   if (id) await openConversation(id, { focus: false });
 }
@@ -428,6 +427,44 @@ function renderHistory() {
   }
 }
 
+function updateHistoryStatus(row) {
+  const id = row.dataset.id;
+  const status = activeReply?.conversation.id === id
+    ? (activeReply.approvals.size ? '待确认' : '生成中')
+    : backgroundReplies.get(id);
+  const badge = $('.reply-status', row);
+  badge.hidden = !status;
+  badge.textContent = status || '';
+  badge.classList.toggle('waiting', status === '待确认');
+}
+
+function scheduleReplyStatus() {
+  clearTimeout(statusTimer);
+  if (backgroundReplies.size) statusTimer = setTimeout(refreshReplyStatus, 2500);
+}
+
+async function refreshReplyStatus() {
+  if (!currentUser) return;
+  statusRequest?.abort();
+  const request = new AbortController();
+  statusRequest = request;
+  try {
+    const response = await fetch('/api/codex/runs', { signal: request.signal });
+    if (!response.ok) return;
+    const runs = await response.json();
+    if (request.signal.aborted) return;
+    const next = new Map(runs.map(run => [run.id, run.waiting ? '待确认' : '生成中']));
+    for (const id of pendingStarts.keys()) next.set(id, '生成中');
+    if (activeReply) next.delete(activeReply.conversation.id);
+    backgroundReplies = next;
+    for (const row of document.querySelectorAll('#history .history-row')) updateHistoryStatus(row);
+  } catch (error) {
+    if (!request.signal.aborted) console.warn('无法获取后台回复状态', error);
+  } finally {
+    if (!request.signal.aborted) scheduleReplyStatus();
+  }
+}
+
 function historyRow(conversation) {
   const row = document.createElement('div');
   const selected = workspaceView.hidden && !conversation.archived && conversation.id === activeConversationId;
@@ -440,7 +477,9 @@ function historyRow(conversation) {
   title.textContent = conversation.title || '新对话';
   const time = document.createElement('time');
   time.textContent = new Date(conversation.updatedAt || conversation.createdAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
-  button.append(title);
+  const badge = document.createElement('small');
+  badge.className = 'reply-status';
+  button.append(title, badge);
   if (conversation.locked) button.append(makeIcon('lock-keyhole'));
   button.append(time);
   button.title = `${title.textContent} · ${time.textContent}`;
@@ -455,8 +494,10 @@ function historyRow(conversation) {
   more.setAttribute('aria-expanded', 'false');
   more.setAttribute('aria-controls', 'conversation-menu');
   more.onclick = () => openConversationMenu(conversation, more);
-  for (const control of [button, pin, more]) control.disabled = busy || uploadingCount > 0 || historyLoading || historyActionPending;
+  row.dataset.id = conversation.id;
+  for (const control of [button, pin, more]) control.disabled = navigationBlocked();
   row.append(button, pin, more);
+  updateHistoryStatus(row);
   return row;
 }
 
@@ -484,6 +525,8 @@ function openConversationMenu(conversation, trigger) {
   historyMenuTrigger = trigger;
   trigger.setAttribute('aria-expanded', 'true');
   const locked = Boolean(conversation.locked);
+  const running = activeReply?.conversation.id === conversation.id || backgroundReplies.has(conversation.id);
+  const waitForReply = running && '请等当前回复保存后再操作';
   const groups = [
     [
       [conversation.pinned ? '取消置顶' : '置顶', conversation.pinned ? 'pin-off' : 'pin', () => manageHistory(conversation, { pinned: !conversation.pinned })],
@@ -491,15 +534,15 @@ function openConversationMenu(conversation, trigger) {
     ],
     [
       [conversation.shareToken ? '复制公开链接' : '公开分享', 'share', () => conversation.shareToken
-        ? copyConversationLink(conversation, true) : confirmHistoryAction(conversation, 'share', trigger)],
+        ? copyConversationLink(conversation, true) : confirmHistoryAction(conversation, 'share', trigger), !conversation.shareToken && waitForReply],
       ['复制会话链接', 'link', () => copyConversationLink(conversation)],
     ],
     [
       [locked ? '解锁' : '锁定', locked ? 'lock-keyhole-open' : 'lock-keyhole', () => manageHistory(conversation, { locked: !locked })],
     ],
     [
-      [conversation.archived ? '恢复到最近' : '归档', conversation.archived ? 'archive-restore' : 'archive', () => manageHistory(conversation, { archived: !conversation.archived }), locked],
-      ['删除', 'trash-2', () => confirmHistoryAction(conversation, 'delete', trigger), locked, true],
+      [conversation.archived ? '恢复到最近' : '归档', conversation.archived ? 'archive-restore' : 'archive', () => manageHistory(conversation, { archived: !conversation.archived }), locked || waitForReply],
+      ['删除', 'trash-2', () => confirmHistoryAction(conversation, 'delete', trigger), locked || waitForReply, true],
     ],
   ];
   if (conversation.shareToken) groups[1].push(['撤销公开分享', 'link-2-off', () => manageHistory(conversation, { shared: false })]);
@@ -510,7 +553,7 @@ function openConversationMenu(conversation, trigger) {
       const button = document.createElement('button');
       button.type = 'button';
       button.disabled = Boolean(disabled);
-      if (disabled) button.title = '请先解锁这条对话';
+      if (disabled) button.title = disabled === true ? '请先解锁这条对话' : disabled;
       button.classList.toggle('danger', Boolean(danger));
       button.append(makeIcon(icon), label);
       button.onclick = () => { closeConversationMenu(true); void action(); };
@@ -576,8 +619,9 @@ function confirmHistoryAction(conversation, action, trigger) {
 async function manageHistory(conversation, change) {
   if (historyActionPending) return;
   historyActionPending = true;
-  setBusy(busy);
+  updateControls();
   try {
+    await pendingStarts.get(conversation.id);
     const response = await fetch(`/api/conversations/${encodeURIComponent(conversation.id)}/settings`, {
       method: change.remove ? 'DELETE' : 'PATCH',
       ...(change.remove ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) }),
@@ -587,7 +631,9 @@ async function manageHistory(conversation, change) {
     if (activeConversation?.id === conversation.id) {
       if (change.remove || change.archived === true) reset();
       else {
-        Object.assign(activeConversation, result.conversation);
+        // Settings may have been read before a newer reply revision or thread ID.
+        const { title, customTitle, locked, pinned, shareToken } = result.conversation;
+        Object.assign(activeConversation, { title, customTitle, locked, pinned, shareToken });
         $('#chat-title').textContent = activeConversation.title;
       }
     }
@@ -612,7 +658,7 @@ async function manageHistory(conversation, change) {
     showHistoryAction(error.message, true);
   } finally {
     historyActionPending = false;
-    setBusy(busy);
+    updateControls();
   }
 }
 
@@ -751,16 +797,22 @@ $('#conversation-menu').addEventListener('keydown', (event) => {
   items[next]?.focus();
 });
 async function openConversation(id, { focus = true } = {}) {
-  if (busy || uploadingCount || historyLoading || !currentUser) return;
+  if (navigationBlocked() || !currentUser) return;
+  if (activeReply && activeConversationId === id) {
+    if (!workspaceView.hidden) showWorkspacePage(false);
+    closeMobileSidebar();
+    return;
+  }
   historyLoading = true;
-  setBusy(busy);
+  updateControls();
   let result;
   try {
+    // A rapid switch back can precede the initial POST reaching the server.
+    await pendingStarts.get(id);
     const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`, { cache: 'no-store' });
     if (response.status === 404 && !focus && id === activeConversationId) {
       activeConversation = null;
       activeConversationId = null;
-      codexSessionId = null;
       rememberSelection();
       renderTranscript(null);
       $('#chat-title').textContent = '新对话';
@@ -774,13 +826,12 @@ async function openConversation(id, { focus = true } = {}) {
     return;
   } finally {
     historyLoading = false;
-    setBusy(busy);
+    updateControls();
   }
   if (result.conversation.archived) {
     if (id === activeConversationId) {
       activeConversation = null;
       activeConversationId = null;
-      codexSessionId = null;
       rememberSelection();
       renderTranscript(null);
       $('#chat-title').textContent = '新对话';
@@ -791,15 +842,16 @@ async function openConversation(id, { focus = true } = {}) {
     return;
   }
   const preservePosition = !focus && activeConversation?.id === id;
-  if (id !== activeConversationId || preservePosition) saveDraft();
+  if (activeConversation || id !== activeConversationId) saveDraft();
+  detachReply();
+  $('#hint').textContent = '';
   activeConversation = result.conversation;
   activeConversationId = activeConversation.id;
-  runningConversationIds = new Set(result.running ? [id] : []);
-  codexSessionId = activeConversation.threadId || null;
+  backgroundReplies.delete(id);
   rememberSelection();
   if (!workspaceView.hidden) showWorkspacePage(false);
   renderHistory();
-  const view = renderTranscript(activeConversation, preservePosition);
+  const view = renderTranscript(activeConversation, preservePosition, result.running);
   restoreDraft();
   $('#chat-title').textContent = activeConversation.title;
   closeMobileSidebar();
@@ -812,7 +864,7 @@ function clearTranscript() {
   messages.replaceChildren();
 }
 
-function renderTranscript(conversation, preservePosition = false) {
+function renderTranscript(conversation, preservePosition = false, running = false) {
   const position = scroll.scrollTop;
   newContent.hidden = true;
   clearTranscript();
@@ -825,7 +877,7 @@ function renderTranscript(conversation, preservePosition = false) {
       userMessage(message.text, false, message.attachments || []);
       continue;
     }
-    const live = runningConversationIds.has(conversation.id) && message === conversation.messages.at(-1);
+    const live = running && message === conversation.messages.at(-1);
     const view = assistantMessage(null, live);
     for (const step of message.steps || []) addStep(view, step);
     view.toolCount = Math.max(view.toolCount, message.toolCount || 0);
@@ -1199,6 +1251,7 @@ async function enterWorkspace(user) {
   updateSidebar();
   showWorkspacePage(location.pathname === '/workspace', { updateHistory: false });
   startUsagePolling();
+  void refreshReplyStatus();
   await Promise.all([loadModels(), loadConversationHistory()]);
   if (!workspaceView.hidden) syncWorkspacePreferences();
 }
@@ -1245,9 +1298,12 @@ $('#auth-form').addEventListener('submit', async (event) => {
   }
 });
 $('#logout').addEventListener('click', async () => {
-  if (busy || steerPending || historyActionPending || uploadingCount || historyLoading || !(await flushHistory())) return;
+  if (navigationBlocked() || !(await flushHistory())) return;
   const response = await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
   if (!response?.ok) return;
+  detachReply();
+  clearTimeout(statusTimer);
+  statusRequest?.abort();
   stopUsagePolling();
   $('#open-admin').hidden = true;
   closeMobileSidebar();
@@ -1259,8 +1315,10 @@ $('#logout').addEventListener('click', async () => {
   $('#hint').textContent = '';
   $('#archive-transcript').replaceChildren();
   window.history.replaceState(null, '', '/');
-  currentUser = null; conversations = []; activeConversation = null; activeConversationId = null; codexSessionId = null;
-  runningConversationIds.clear();
+  currentUser = null; conversations = []; activeConversation = null; activeConversationId = null;
+  backgroundReplies.clear();
+  pendingStarts.clear();
+  pendingSteers.clear();
   historyListRequest?.abort();
   clearTimeout(historySearchTimer);
   historyNextOffset = null;
@@ -1362,20 +1420,29 @@ newContent.addEventListener('click', () => {
   jumpToLatest();
   questions.sync();
 });
-function setBusy(value) {
-  busy = value;
+function navigationBlocked() {
+  return historyActionPending || uploadingCount > 0 || historyLoading;
+}
+
+function updateControls() {
+  const generating = Boolean(activeReply);
+  const runningTurn = activeReply?.turn;
   const sendButton = $('#send');
-  $('#stop').classList.toggle('hidden', !value);
-  const sendLabel = value ? '发送补充内容' : '发送消息';
+  $('#stop').classList.toggle('hidden', !generating);
+  const sendLabel = generating ? '发送补充内容' : '发送消息';
   sendButton.setAttribute('aria-label', sendLabel);
   sendButton.title = sendLabel;
-  sendButton.disabled = (value && !runningTurn) || steerPending || historyActionPending || uploadingCount > 0 || historyLoading;
-  input.placeholder = value ? '补充要求，发送到当前任务…' : '输入消息，或拖入文件和图片…';
-  $('#attach-button').disabled = value || uploadingCount > 0 || historyLoading;
-  $('#new-chat').disabled = value || steerPending || historyActionPending || uploadingCount > 0 || historyLoading;
+  sendButton.disabled = (generating && !runningTurn) || pendingSteers.has(activeConversationId) || navigationBlocked();
+  input.placeholder = generating ? '补充要求，发送到当前任务…' : '输入消息，或拖入文件和图片…';
+  $('#attach-button').disabled = generating || uploadingCount > 0 || historyLoading;
+  $('#new-chat').disabled = navigationBlocked();
   $('#reset').disabled = $('#new-chat').disabled;
-  for (const button of document.querySelectorAll('#history button, #archive-list button')) button.disabled = $('#new-chat').disabled;
-  $('#stop').disabled = !runningTurn;
+  for (const button of document.querySelectorAll('#history .history-row button, #archive-list .history-row button')) {
+    button.disabled = navigationBlocked();
+  }
+  const selected = $('#history .history-row.selected');
+  if (selected) updateHistoryStatus(selected);
+  $('#stop').disabled = !runningTurn || Boolean(activeReply.stopping);
 }
 function userMessage(text, persist = true, attachments = [], liveReply = null) {
   const row = document.createElement('article');
@@ -1705,6 +1772,7 @@ function collapseApproval(view, requestId, decision) {
   const card = view.approvals.get(requestId);
   if (!card) return;
   view.approvals.delete(requestId);
+  updateControls();
   const state = { accept: '已允许', acceptForSession: '本次会话已允许', decline: '已拒绝', cancel: '已取消' };
   const result = document.createElement('details');
   result.className = 'approval-result';
@@ -1722,7 +1790,7 @@ function collapseApproval(view, requestId, decision) {
   card.replaceWith(result);
   const pending = $('.approval-card', view.row);
   if (pending) pending.before(result);
-  else if (runningTurn) setActivity(view, '正在继续');
+  else if (view.turn) setActivity(view, '正在继续');
 }
 
 function showApproval(view, approval) {
@@ -1752,6 +1820,7 @@ function showApproval(view, approval) {
   $('.approval-summary', card).textContent = params.reason || (isFile ? '将应用本次生成的文件修改。' : isPermissions ? '此操作需要访问当前任务之外的内容。' : '即将执行一项操作。');
   if (detail) $('.approval-detail', card).textContent = detail;
   view.approvals.set(requestId, card);
+  updateControls();
   $('.approval-slot', view.row).append(card);
   signalNewContent();
   const buttons = card.querySelectorAll('button');
@@ -1782,14 +1851,14 @@ async function runCodex(view, prompt, attachments) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       prompt,
-      sessionId: codexSessionId,
-      conversationId: activeConversation.id,
-      revision: activeConversation.revision || 0,
+      sessionId: view.conversation.threadId,
+      conversationId: view.conversation.id,
+      revision: view.conversation.revision || 0,
       model: $('#model-select').value,
       effort: $('#effort-select').value || undefined,
       attachments,
     }),
-    signal: controller.signal,
+    signal: view.controller.signal,
   });
 }
 
@@ -1798,7 +1867,9 @@ async function readCodexStream(view, response) {
   const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ''; let doneReceived = false; let interrupted = false;
   let streamError;
   while (true) {
-    const chunk = await reader.read(); if (chunk.done) break;
+    const chunk = await reader.read();
+    if (activeReply !== view) return;
+    if (chunk.done) break;
     buffer += decoder.decode(chunk.value, { stream: true });
     let boundary;
     while ((boundary = buffer.indexOf('\n\n')) >= 0) {
@@ -1814,27 +1885,26 @@ async function readCodexStream(view, response) {
       }
       if (payload.type === 'steer') {
         const message = payload.message;
-        if (message && !activeConversation.messages.some(item => item.steerId === message.steerId)) {
-          activeConversation.messages.splice(activeConversation.messages.indexOf(view.record), 0, message);
+        if (message && !view.conversation.messages.some(item => item.steerId === message.steerId)) {
+          view.conversation.messages.splice(view.conversation.messages.indexOf(view.record), 0, message);
           const question = userMessage(message.text, false, [], view.row);
-          if (followingLatest || steerPending) showSentQuestion(question);
+          if (followingLatest || pendingSteers.has(view.conversation.id)) showSentQuestion(question);
           else signalNewContent();
         }
         continue;
       }
       if (payload.type === 'thread-name') {
-        if (activeConversation && !activeConversation.customTitle && activeConversation.threadId === payload.threadId && payload.name) {
-          activeConversation.title = payload.name.slice(0, 120);
-          $('#chat-title').textContent = activeConversation.title;
-          const entry = conversations.find(item => item.id === activeConversation.id);
-          if (entry) entry.title = activeConversation.title;
+        if (!view.conversation.customTitle && view.conversation.threadId === payload.threadId && payload.name) {
+          view.conversation.title = payload.name.slice(0, 120);
+          $('#chat-title').textContent = view.conversation.title;
+          const entry = conversations.find(item => item.id === view.conversation.id);
+          if (entry) entry.title = view.conversation.title;
           renderHistory();
         }
         continue;
       }
       if (payload.type === 'session') {
-        codexSessionId = payload.sessionId;
-        activeConversation.threadId = codexSessionId;
+        view.conversation.threadId = payload.sessionId;
         continue;
       }
       if (payload.type === 'approval') { showApproval(view, payload); continue; }
@@ -1861,21 +1931,21 @@ async function readCodexStream(view, response) {
         doneReceived = true;
         if (Number.isSafeInteger(payload.revision)) {
           view.savedRevision = payload.revision;
-          activeConversation.revision = payload.revision;
+          view.conversation.revision = payload.revision;
         }
         continue;
       }
       const event = payload.event;
       if (!event) continue;
       if (event.type === 'turn.started') {
-        if (event.turnId && codexSessionId) runningTurn = { threadId: codexSessionId, turnId: event.turnId };
-        setBusy(true);
+        if (event.turnId && view.conversation.threadId) view.turn = { threadId: view.conversation.threadId, turnId: event.turnId };
+        updateControls();
         setActivity(view, '正在思考');
       }
-      if (event.type === 'turn.interrupted') { interrupted = true; runningTurn = null; setBusy(true); finish(view, '已停止'); continue; }
+      if (event.type === 'turn.interrupted') { interrupted = true; view.turn = null; updateControls(); finish(view, '已停止'); continue; }
       if (event.type === 'turn.completed') {
-        runningTurn = null;
-        setBusy(true);
+        view.turn = null;
+        updateControls();
         toggleActivity(view, false);
         setActivity(view, '正在保存回复', false);
       }
@@ -1907,6 +1977,7 @@ async function readCodexStream(view, response) {
     view.record.text = interrupted ? '已停止生成。' : '这次没有生成文字内容。';
     renderMarkdown(view.answer, view.record.text);
   }
+  if (activeReply !== view) return;
   if (!interrupted) finish(view);
   if (!interrupted && !view.steps.size) view.activity.remove();
 }
@@ -1914,22 +1985,22 @@ async function reconnectReply(view) {
   const id = activeConversation.id;
   await followReply(view, () => fetch(`/api/codex/stream?conversationId=${encodeURIComponent(id)}`, {
     cache: 'no-store',
-    signal: controller.signal,
+    signal: view.controller.signal,
   }));
 }
 
 async function send(text) {
-  if (busy) return steerCurrentTurn(text);
+  if (activeReply) return steerCurrentTurn(text);
   text = text.trim();
   if (!text && selectedAttachments.length) text = '请查看附件并帮助我处理。';
-  if (!text || steerPending || historyActionPending || uploadingCount || historyLoading || !currentUser) return;
+  if (!text || pendingSteers.has(activeConversationId) || navigationBlocked() || !currentUser) return;
   const attachments = selectedAttachments.slice();
   selectedAttachments = []; renderAttachmentList();
   drafts.delete(activeConversationId);
   $('#hint').textContent = '';
   $('#welcome').classList.add('hidden'); input.value = ''; input.style.height = 'auto';
   if (!activeConversation) {
-    activeConversation = { id: createConversationId(), threadId: codexSessionId, title: text.slice(0, 64), createdAt: Date.now(), messages: [] };
+    activeConversation = { id: createConversationId(), threadId: null, title: text.slice(0, 64), createdAt: Date.now(), messages: [] };
     activeConversationId = activeConversation.id;
     if (!$('#history-search').value.trim()) {
       const { id, title, createdAt } = activeConversation;
@@ -1940,7 +2011,6 @@ async function send(text) {
   rememberSelection();
   $('#chat-title').textContent = activeConversation.title;
   closeModelPicker();
-  setBusy(true);
   const question = userMessage(text, true, attachments);
   const record = { role: 'assistant', text: '', activity: '正在准备', steps: [], meta: '', status: 'running', attachments: [] };
   activeConversation.messages.push(record); renderHistory();
@@ -1951,11 +2021,12 @@ async function send(text) {
 }
 
 async function steerCurrentTurn(text) {
-  const turn = runningTurn;
+  const view = activeReply;
+  const { turn, conversation: { id } } = view;
   const prompt = text.trim();
-  if (!turn || !prompt || steerPending || !currentUser) return;
-  steerPending = true;
-  setBusy(true);
+  if (!turn || !prompt || pendingSteers.has(id) || navigationBlocked() || !currentUser) return;
+  pendingSteers.set(id, view);
+  updateControls();
   try {
     const response = await fetch('/api/codex/steer', {
       method: 'POST',
@@ -1963,39 +2034,76 @@ async function steerCurrentTurn(text) {
       body: JSON.stringify({ ...turn, prompt }),
     });
     if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || '补充内容发送失败，请重试。');
+    if (pendingSteers.get(id) !== view) return;
+    if (activeConversationId !== id) {
+      if (drafts.get(id)?.text === text) drafts.delete(id);
+      return;
+    }
     if (input.value === text) {
       input.value = '';
       input.style.height = 'auto';
     }
+    if (view !== activeReply) return;
     $('#hint').textContent = '补充内容已发送';
     $('#hint').classList.remove('error');
     if (document.activeElement === $('#send')) input.focus({ preventScroll: true });
   } catch (error) {
-    showHistoryMessage(error.message);
+    if (activeReply === view) showHistoryMessage(error.message);
   } finally {
-    steerPending = false;
-    setBusy(busy);
+    if (pendingSteers.get(id) === view) {
+      pendingSteers.delete(id);
+      updateControls();
+    }
   }
+}
+
+function releaseReply(view) {
+  activeReply = null;
+  // Never cancel a new POST before the server acknowledges the saved prompt.
+  if (view.connected) view.controller.abort();
+  clearInterval(view.timer);
+  view.playback.dispose();
+  setCatPose(view, 'idle');
+  for (const card of view.approvals.values()) card.remove();
+  view.approvals.clear();
+  updateControls();
+}
+
+function detachReply() {
+  if (!activeReply) return;
+  const view = activeReply;
+  statusRequest?.abort();
+  backgroundReplies.set(view.conversation.id, view.approvals.size ? '待确认' : '生成中');
+  releaseReply(view);
+  scheduleReplyStatus();
 }
 
 async function followReply(view, openConnection) {
   const { record } = view;
-  const conversationId = activeConversationId;
-  let refreshHistory = false;
+  const conversation = activeConversation;
+  activeReply = view;
+  view.conversation = conversation;
   view.playback = createReplyPlayback(view.answer);
-  controller = new AbortController();
-  setBusy(true);
+  view.controller = new AbortController();
+  updateControls();
+  let refreshHistory = false;
   try {
-    const response = await openConnection();
-    if (response.status === 204) {
-      refreshHistory = true;
-      runningConversationIds.delete(conversationId);
-    } else {
-      await readCodexStream(view, response);
+    const opening = openConnection();
+    pendingStarts.set(conversation.id, opening);
+    const response = await opening.finally(() => {
+      if (pendingStarts.get(conversation.id) === opening) pendingStarts.delete(conversation.id);
+    });
+    view.connected = true;
+    if (activeReply !== view) {
+      view.controller.abort();
+      return;
     }
-  }
-  catch (error) {
+    if (response.status === 204) refreshHistory = true;
+    else await readCodexStream(view, response);
+  } catch (error) {
+    if (activeReply !== view) return;
     await view.playback.drain();
+    if (activeReply !== view) return;
     const saved = view.savedRevision !== undefined;
     finish(view, saved ? '暂时没有完成' : '回复连接已断开');
     record.errorDetail = error.message;
@@ -2008,25 +2116,19 @@ async function followReply(view, openConnection) {
     note.textContent = saved ? '这次没有完成，请稍后重试。' : '暂时无法显示后续回复，刷新页面可查看最新进度。';
     view.answer.append(note);
     appendErrorDetails(view.answer, record.errorDetail);
-  } finally {
-    view.playback.dispose();
-    setCatPose(view, 'idle');
-    controller?.abort();
-    controller = null;
-    runningTurn = null;
-    for (const card of view.approvals.values()) card.remove();
-    view.approvals.clear();
-    if (view.savedRevision !== undefined) {
-      runningConversationIds.delete(conversationId);
-      queueConversationSave();
-      await flushHistory();
-    }
-    if (record.text) addReplyCopy(view, record.text);
-    setBusy(false);
-    signalNewContent();
-    if (!workspaceView.hidden) void loadWorkspaceSummary();
   }
-  if (refreshHistory) await loadConversationHistory();
+  // A → B → A may reuse the same conversation ID, but never the same view.
+  if (activeReply !== view) return;
+  if (view.savedRevision !== undefined) {
+    queueConversationSave(view);
+    await flushHistory();
+    if (activeReply !== view) return;
+  }
+  releaseReply(view);
+  if (record.text) addReplyCopy(view, record.text);
+  signalNewContent();
+  if (!workspaceView.hidden) void loadWorkspaceSummary();
+  if (refreshHistory) await openConversation(conversation.id, { focus: false });
   else if (view.savedRevision !== undefined) void loadHistoryPage();
 }
 form.addEventListener('submit', event => { event.preventDefault(); send(input.value); });
@@ -2036,8 +2138,10 @@ input.addEventListener('input', () => {
   input.style.height = `${input.scrollHeight}px`;
 });
 $('#stop').addEventListener('click', async () => {
-  const turn = runningTurn;
-  if (!turn) return;
+  const view = activeReply;
+  const turn = view?.turn;
+  if (!turn || view.stopping) return;
+  view.stopping = true;
   const button = $('#stop');
   button.disabled = true;
   try {
@@ -2046,16 +2150,18 @@ $('#stop').addEventListener('click', async () => {
     });
     if (!response.ok) throw new Error('停止失败');
   } catch {
-    if (runningTurn !== turn) return;
+    if (activeReply !== view || view.turn !== turn) return;
+    view.stopping = false;
     $('#hint').textContent = '暂时无法停止，请重试。';
     $('#hint').classList.add('error');
     button.disabled = false;
   }
 });
 function reset() {
-  if (busy || steerPending || uploadingCount || historyLoading) return;
+  if (uploadingCount || historyLoading) return;
   if (activeConversation) saveDraft();
-  codexSessionId = null; activeConversation = null; activeConversationId = null;
+  detachReply();
+  activeConversation = null; activeConversationId = null;
   if (!workspaceView.hidden) showWorkspacePage(false);
   closeModelPicker();
   followingLatest = true;
@@ -2348,10 +2454,10 @@ function renderAttachmentList() {
 $('#attach-button').addEventListener('click', () => $('#file-input').click());
 async function uploadFiles(files) {
   files = [...files];
-  if (!files.length || busy || uploadingCount || historyLoading || !currentUser) return;
+  if (!files.length || activeReply || uploadingCount || historyLoading || !currentUser) return;
   if (selectedAttachments.length + files.length > 5) { $('#hint').textContent = '每条消息最多添加 5 个附件'; return; }
   uploadingCount++;
-  $('#hint').textContent = '正在添加附件…'; $('#hint').classList.remove('error'); setBusy(false);
+  $('#hint').textContent = '正在添加附件…'; $('#hint').classList.remove('error'); updateControls();
   try {
     for (const file of files) {
       if (file.size > 20 * 1024 * 1024) throw new Error(`${file.name} 超过 20 MB`);
@@ -2367,7 +2473,7 @@ async function uploadFiles(files) {
   } finally {
     uploadingCount--;
     renderAttachmentList();
-    setBusy(busy);
+    updateControls();
   }
 }
 
@@ -2387,7 +2493,7 @@ function updateFileDropOverlay() {
   if (!currentUser) {
     title.textContent = '登录后即可上传';
     description.textContent = '登录后可添加图片和文档';
-  } else if (busy || historyLoading) {
+  } else if (activeReply || historyLoading) {
     title.textContent = '等当前回复完成';
     description.textContent = '完成后就可以添加附件';
   } else if (uploadingCount) {
@@ -2409,7 +2515,7 @@ document.addEventListener('dragenter', event => {
 document.addEventListener('dragover', event => {
   if (!hasDraggedFiles(event)) return;
   event.preventDefault();
-  event.dataTransfer.dropEffect = currentUser && !busy && !uploadingCount && !historyLoading ? 'copy' : 'none';
+  event.dataTransfer.dropEffect = currentUser && !activeReply && !uploadingCount && !historyLoading ? 'copy' : 'none';
   if (fileDropOverlay.hidden) updateFileDropOverlay();
 });
 document.addEventListener('dragleave', event => {
@@ -2432,7 +2538,7 @@ document.addEventListener('drop', event => {
     $('#auth-error').hidden = false;
     return;
   }
-  if (busy || historyLoading || uploadingCount) {
+  if (activeReply || historyLoading || uploadingCount) {
     $('#hint').textContent = uploadingCount ? '附件正在添加，请稍等。' : '回复完成后即可添加附件。';
     return;
   }

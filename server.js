@@ -714,6 +714,18 @@ function reconnectHistoryTurn(response, user, conversationId) {
   }
 }
 
+// The sidebar only needs live state, never the contents of background chats.
+function activeReplies(ownerId) {
+  const waiting = new Set(Array.from(pendingApprovals.values(), approval => approval.params.threadId));
+  const replies = [];
+  for (const { conversation } of historyTurns.values()) {
+    if (conversation.ownerId === ownerId) {
+      replies.push({ id: conversation.id, waiting: waiting.has(conversation.threadId) });
+    }
+  }
+  return replies;
+}
+
 async function getModels() {
   if (modelCatalogUpdatedAt && Date.now() - modelCatalogUpdatedAt > 60_000) modelCatalogPromise = null;
   if (!modelCatalogPromise) {
@@ -1088,9 +1100,16 @@ async function manageConversation(request, response, user, id) {
   else {
     result = await historyWriter.enqueue(() => {
       const key = `${user.id}/${id}`;
-      if (archiveOperations.has(key) || historyStore.hasArchiveJob(user.id, id) || historyTurns.has(key)
+      const run = historyTurns.get(key);
+      if (archiveOperations.has(key) || historyStore.hasArchiveJob(user.id, id) || (run && (change.remove || change.shareToken))
           || historyWriter.hasPending({ ownerId: user.id, id })) return { busy: true };
-      return historyStore.manage(user.id, id, change);
+      const result = historyStore.manage(user.id, id, change);
+      // Keep the live snapshot in sync without replacing its messages or revision.
+      if (run && result?.conversation) {
+        const { title, customTitle, locked, pinned, shareToken } = result.conversation;
+        Object.assign(run.conversation, { title, customTitle, locked, pinned, shareToken });
+      }
+      return result;
     });
   }
   const error = !result ? '找不到这条对话' : result.locked ? '请先解锁这条对话' : result.busy ? '请等当前回复保存后再操作' : '';
@@ -1276,6 +1295,11 @@ async function main() {
         return;
       }
       if (request.method === 'POST' && url.pathname === '/api/highlight') { await handleHighlight(request, response); return; }
+      if (request.method === 'GET' && url.pathname === '/api/codex/runs') {
+        response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        response.end(JSON.stringify(activeReplies(user.id)));
+        return;
+      }
       if (request.method === 'GET' && url.pathname === '/api/conversations') {
         const query = (url.searchParams.get('q') || '').trim().slice(0, 120);
         const requestedOffset = Number(url.searchParams.get('offset'));
