@@ -1,6 +1,6 @@
 import { activityStep } from './activity.js';
 import { createQuestionIndex } from './question-index.js';
-import { setCatPose, startReplyCat } from './bilu.js';
+import { setCatPose, setWelcome, startReplyCat } from './bilu.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const messages = $('#messages');
@@ -869,7 +869,7 @@ function renderTranscript(conversation, preservePosition = false, running = fals
   newContent.hidden = true;
   clearTranscript();
   const hasMessages = Boolean(conversation?.messages?.length);
-  $('#welcome').classList.toggle('hidden', hasMessages);
+  setWelcome(!hasMessages);
   if (!hasMessages) return;
   let liveView;
   for (const message of conversation.messages) {
@@ -1309,7 +1309,7 @@ $('#logout').addEventListener('click', async () => {
   closeMobileSidebar();
   closeModelPicker();
   closeConversationMenu();
-  $('#welcome').classList.remove('hidden');
+  setWelcome(true);
   $('#chat-title').textContent = '新对话';
   document.title = '比鲁';
   $('#hint').textContent = '';
@@ -1998,7 +1998,7 @@ async function send(text) {
   selectedAttachments = []; renderAttachmentList();
   drafts.delete(activeConversationId);
   $('#hint').textContent = '';
-  $('#welcome').classList.add('hidden'); input.value = ''; input.style.height = 'auto';
+  setWelcome(false); input.value = ''; input.style.height = 'auto';
   if (!activeConversation) {
     activeConversation = { id: createConversationId(), threadId: null, title: text.slice(0, 64), createdAt: Date.now(), messages: [] };
     activeConversationId = activeConversation.id;
@@ -2167,7 +2167,7 @@ function reset() {
   followingLatest = true;
   newContent.hidden = true;
   rememberSelection(); renderHistory(); clearTranscript();
-  $('#welcome').classList.remove('hidden'); $('#chat-title').textContent = '新对话';
+  setWelcome(true); $('#chat-title').textContent = '新对话';
   closeMobileSidebar();
   $('#hint').textContent = '';
   restoreDraft();

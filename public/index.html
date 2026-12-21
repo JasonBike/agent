@@ -100,6 +100,7 @@
         </button>
       </div>
       <div class="top-right">
+        <div id="helper-dock"></div>
         <button type="button" class="theme-trigger" aria-label="切换皮肤" title="切换皮肤" aria-haspopup="dialog" aria-controls="theme-dialog">
           <i class="icon-palette" aria-hidden="true"></i><span>换肤</span>
         </button>
@@ -148,9 +149,22 @@
         <div class="chat-scroll" id="chat-scroll" tabindex="-1">
           <div class="conversation" id="conversation">
             <section class="welcome" id="welcome">
-              <button type="button" class="welcome-mascot" aria-label="摸摸比鲁" title="摸摸比鲁">
-                <bilu-cat data-pose="idle" aria-hidden="true"><img src="/bilu.png" alt=""></bilu-cat>
-              </button>
+              <div class="bilu-helper" id="bilu-helper">
+                <button type="button" class="welcome-mascot" aria-label="摸摸比鲁，听个笑话" title="摸摸比鲁，听个笑话" aria-controls="helper-bubble" aria-expanded="false">
+                  <bilu-cat data-pose="idle" aria-hidden="true"><img src="/bilu.png" alt=""></bilu-cat>
+                </button>
+                <div id="helper-bubble" class="helper-bubble" hidden>
+                  <button type="button" id="helper-close" class="tool-button" aria-label="收起气泡"><i class="icon-x" aria-hidden="true"></i></button>
+                  <button type="button" id="helper-invite">要不要听我<wbr>讲个笑话？<span>好呀<i class="icon-arrow-right" aria-hidden="true"></i></span></button>
+                  <div id="helper-story" hidden>
+                    <div aria-live="polite" aria-atomic="true">
+                      <p id="joke-setup"></p>
+                      <p id="joke-punchline"></p>
+                    </div>
+                    <button type="button" id="helper-next"><i class="icon-refresh-cw" aria-hidden="true"></i>再讲一个</button>
+                  </div>
+                </div>
+              </div>
               <h1>今天想聊点什么？</h1>
             </section>
             <div id="messages" aria-live="polite"></div>

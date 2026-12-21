@@ -12,6 +12,14 @@
     .closed, .smiling, .tongue, .heart, .tail, .keyboard, .question, .stars { display: none; }
     :host([data-pose="idle"]) .stars { display: inline; }
     :host([data-pose="idle"]) .face { animation-duration: 8s; }
+    :host([data-pose="inviting"]) .tail { display: inline; transform-origin: 375px 411px; animation: wag 1.8s ease-in-out infinite; }
+    :host([data-pose="inviting"]) .paw.right { transform-origin: 107px 424px; animation: wave 2.8s ease-in-out infinite; }
+    :host([data-pose="inviting"]) .face { animation-duration: 4s; }
+    @keyframes wave {
+      0%, 55%, 100% { transform: none; }
+      12%, 36% { transform: translate(16px,-47px) rotate(18deg); }
+      24%, 46% { transform: translate(8px,-42px) rotate(-12deg); }
+    }
     :host([data-pose="thinking"]) .face { animation-duration: 2.7s; }
     :host([data-pose="thinking"]) .look { transform: translate(-3px, -7px); }
     :host([data-pose="waiting"]) .question { display: inline; animation: ask 1.25s ease-in-out infinite; }
