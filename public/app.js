@@ -11,6 +11,7 @@ const newContent = $('#new-content');
 const questions = createQuestionIndex(scroll, jumpToQuestion);
 let followingLatest = true;
 let lastScrollTop = 0;
+let sendAnimation;
 const workspaceView = $('#workspace-view');
 const sidebar = $('#sidebar');
 const compactLayout = window.matchMedia('(max-width: 800px)');
@@ -806,6 +807,7 @@ async function openConversation(id, { focus = true } = {}) {
   if (view) void reconnectReply(view);
 }
 function clearTranscript() {
+  sendAnimation?.cancel();
   questions.clear();
   messages.replaceChildren();
 }
@@ -1294,8 +1296,35 @@ function jumpToLatest() {
   lastScrollTop = scroll.scrollTop;
 }
 
+function questionTop(row) {
+  return scroll.scrollTop + row.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 24;
+}
+
+function showSentQuestion(row) {
+  sendAnimation?.cancel();
+  const top = questionTop(row);
+  const distance = top - scroll.scrollTop;
+  scroll.scrollTo({ top, behavior: 'instant' });
+  lastScrollTop = scroll.scrollTop;
+  // A very long prompt may itself exceed the viewport. Keep its first line visible.
+  followingLatest = !contentBelowViewport();
+  newContent.hidden = true;
+  questions.sync();
+
+  // Move the transcript visually from its previous position. The actual scroll
+  // position is already settled, so streamed content can't interrupt the slide.
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const entering = distance < 1 || distance > scroll.clientHeight;
+  const lift = entering ? Math.min(160, scroll.clientHeight * 0.35) : distance;
+  sendAnimation = messages.animate([
+    { transform: `translateY(${lift}px)`, opacity: entering ? 0.4 : 1 },
+    { transform: 'translateY(0)', opacity: 1 },
+  ], { duration: 200, easing: 'cubic-bezier(.25, .65, .35, 1)' });
+}
+
 function jumpToQuestion(row) {
-  const top = scroll.scrollTop + row.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 24;
+  sendAnimation?.cancel();
+  const top = questionTop(row);
   const atEnd = top >= scroll.scrollHeight - scroll.clientHeight - 2;
   // Pause following before the first frame of a smooth scroll, even during streaming.
   followingLatest = atEnd && !contentBelowViewport();
@@ -1331,6 +1360,7 @@ chatResize.observe(scroll);
 newContent.addEventListener('click', () => {
   scroll.focus({ preventScroll: true });
   jumpToLatest();
+  questions.sync();
 });
 function setBusy(value) {
   busy = value;
@@ -1347,7 +1377,7 @@ function setBusy(value) {
   for (const button of document.querySelectorAll('#history button, #archive-list button')) button.disabled = $('#new-chat').disabled;
   $('#stop').disabled = !runningTurn;
 }
-function userMessage(text, persist = true, attachments = [], before = null) {
+function userMessage(text, persist = true, attachments = [], liveReply = null) {
   const row = document.createElement('article');
   row.className = 'message user';
   const card = document.createElement('div'); card.className = 'user-message-card';
@@ -1367,11 +1397,17 @@ function userMessage(text, persist = true, attachments = [], before = null) {
     card.append(list);
   }
   row.append(card);
-  messages.insertBefore(row, before);
+  if (liveReply) {
+    // A follow-up shares the live reply. Only the newest prompt owns the space.
+    const turn = liveReply.closest('.reply-turn');
+    if (turn) turn.before(turn.firstElementChild);
+    liveReply.before(row);
+  } else messages.append(row);
   questions.add(row, text, attachments);
   if (persist && activeConversation) {
     activeConversation.messages.push({ role: 'user', text, attachments });
   }
+  return row;
 }
 function createConversationId() {
   if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
@@ -1390,7 +1426,13 @@ function assistantMessage(record = null, running = true) {
   const row = $('#assistant-template').content.firstElementChild.cloneNode(true);
   const activity = $('.activity', row);
   const header = $('.activity-header', activity);
-  messages.append(row);
+  const prompt = messages.lastElementChild;
+  if (running && prompt?.classList.contains('user')) {
+    const turn = document.createElement('div');
+    turn.className = 'reply-turn';
+    messages.append(turn);
+    turn.append(prompt, row);
+  } else messages.append(row);
   const view = { row, activity, header, cat: running ? startReplyCat(row) : null,
     list: $('.activity-list', activity), answer: $('.answer', row), meta: $('.message-meta', row),
     approvals: new Map(), steps: new Map(), stepTiming: new Map(), messageParts: new Map(), record,
@@ -1774,8 +1816,9 @@ async function readCodexStream(view, response) {
         const message = payload.message;
         if (message && !activeConversation.messages.some(item => item.steerId === message.steerId)) {
           activeConversation.messages.splice(activeConversation.messages.indexOf(view.record), 0, message);
-          userMessage(message.text, false, [], view.row);
-          signalNewContent();
+          const question = userMessage(message.text, false, [], view.row);
+          if (followingLatest || steerPending) showSentQuestion(question);
+          else signalNewContent();
         }
         continue;
       }
@@ -1898,12 +1941,12 @@ async function send(text) {
   $('#chat-title').textContent = activeConversation.title;
   closeModelPicker();
   setBusy(true);
-  userMessage(text, true, attachments);
+  const question = userMessage(text, true, attachments);
   const record = { role: 'assistant', text: '', activity: '正在准备', steps: [], meta: '', status: 'running', attachments: [] };
   activeConversation.messages.push(record); renderHistory();
   const view = assistantMessage(record);
   input.focus({ preventScroll: true });
-  jumpToLatest();
+  showSentQuestion(question);
   await followReply(view, () => runCodex(view, text, attachments));
 }
 
@@ -1913,7 +1956,6 @@ async function steerCurrentTurn(text) {
   if (!turn || !prompt || steerPending || !currentUser) return;
   steerPending = true;
   setBusy(true);
-  jumpToLatest();
   try {
     const response = await fetch('/api/codex/steer', {
       method: 'POST',

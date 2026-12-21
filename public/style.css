@@ -840,9 +840,20 @@ bilu-cat, bilu-cat img { display: block; width: 100%; height: 100%; }
 }
 
 /* Reading and activity */
-#messages:not(:empty) { padding: 24px 0 50px; }
-.message { margin-bottom: 35px; overflow-wrap: anywhere; }
-.message:last-child { margin-bottom: 0; }
+.chat-view:has(.welcome.hidden) .chat-scroll { container-type: size; }
+/* The send transition must not extend the scrollable area. */
+.chat-view:has(.welcome.hidden) .conversation { overflow-y: clip; }
+#messages:not(:empty) {
+  --top-inset: 24px;
+  --bottom-inset: 50px;
+  padding: var(--top-inset) 0 var(--bottom-inset);
+}
+/* Reserve one visible chat area for the newest prompt and its growing reply. */
+.reply-turn:last-child {
+  min-height: calc(100cqh - var(--top-inset) - var(--bottom-inset));
+}
+.message { overflow-wrap: anywhere; }
+:is(.message, .reply-turn):not(:last-child) { margin-bottom: 35px; }
 .message.user { display: flex; justify-content: flex-end; }
 .user-message-card {
   width: fit-content;
@@ -1375,7 +1386,7 @@ dialog h2 { font-size: 18px; font-weight: 630; overflow-wrap: anywhere; }
   .chat-view:has(.welcome:not(.hidden)) { padding-top: clamp(16px, 11dvh, 135px); }
   .welcome { margin-bottom: 24px; }
   .welcome-mascot { width: 112px; }
-  .message { margin-bottom: 27px; }
+  :is(.message, .reply-turn):not(:last-child) { margin-bottom: 27px; }
   .message.assistant { padding-left: 41px; }
   .message-heading > :is(img, bilu-cat) { width: 33px; height: 33px; }
   .activity { font-size: 14px; gap: 6px; letter-spacing: .02em; }
