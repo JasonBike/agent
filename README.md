@@ -39,6 +39,14 @@ If the installation uses an API key, configure CODEX_API_KEY in the server proce
 
 The model and reasoning effort selectors use the values returned by the signed-in Codex app-server, instead of a hard-coded model catalog. A selected model and effort are passed with each new turn.
 
+## Bilu's jokes
+
+Clicking the cat opens an invitation. Accepting it or requesting another joke starts one model call using the selected model and low reasoning effort when available. It consumes the server's Codex quota. Each joke uses a separate ephemeral thread in an empty temporary directory. The app sends a fixed writing prompt with a random topic, without the active transcript, draft or attachments. Closing the bubble hides the result. A request already sent can still consume quota.
+
+The admin panel lists calls by account and period, with model, request time, duration, status and reported token counts. The SQLite table `joke_calls` stores metadata only. Measured usage, including any reported for failed attempts, contributes to account and workspace totals. Missing measurements appear as a dash. Joke calls do not create chat entries or increase the message count.
+
+## Workspace and usage
+
 The top bar shows the remaining percentage and reset time for the account's 5-hour and weekly Codex limits when app-server provides them. It refreshes once per minute. API-key-only sessions may not expose ChatGPT subscription limits.
 
 The workspace page at `/workspace` summarizes the signed-in web account's stored conversations, messages, and attachments. It collects token usage from Codex usage notifications for new turns. The 7-day and 30-day views use the browser's time zone and offer CSV export. Conversations without recorded usage are excluded from the token totals. The separately displayed Codex quota is shared by the web accounts using that Codex connection.
@@ -47,7 +55,7 @@ Use the paperclip button to add up to five files per message, up to 20 MB per fi
 
 ## Activity dashboard
 
-The read-only dashboard at `/admin` shows registered accounts, recent conversation titles, running tasks and measured token usage. The account list and session list cover this server's local data. Deleting a conversation removes its contribution to stored token totals.
+The read-only dashboard at `/admin` shows registered accounts, recent conversation titles, running tasks, joke calls and measured token usage. The account list and session list cover this server's local data. Deleting a conversation removes its contribution to stored token totals. Joke records are independent of conversations.
 
 Grant dashboard access to an existing web account from the project directory on the server. Use the same OS user and persistent `.data` volume as the service. For example, to grant access to `tom`, run
 

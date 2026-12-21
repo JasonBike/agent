@@ -568,8 +568,11 @@ bilu-cat, bilu-cat img { display: block; width: 100%; height: 100%; }
 }
 .welcome .helper-bubble { left: calc(100% + 6px); top: 50%; translate: 0 -50%; }
 .welcome .helper-bubble::before { top: calc(50% - 7px); left: -7px; transform: rotate(45deg); }
-.helper-bubble:has(#helper-story[hidden]) { width: 194px; padding: 0; }
-#helper-invite { width: 100%; padding: 13px 28px 12px 15px; text-align: left; word-break: keep-all; border-radius: inherit; font-weight: 560; }
+.helper-bubble:has(#helper-story[hidden]) { width: 212px; padding: 0; }
+#helper-invite { width: 100%; padding: 13px 28px 12px 15px; text-align: left; text-wrap: balance; border-radius: inherit; font-weight: 560; }
+#helper-invite small { display: block; margin-top: 3px; color: var(--muted); font-weight: 400; font-size: 12px; }
+#helper-story { overflow-wrap: anywhere; }
+#helper-next:disabled i { animation: spin 1s linear infinite; }
 #helper-invite span, #helper-next {
   display: flex;
   align-items: center;
@@ -1370,8 +1373,10 @@ bilu-cat, bilu-cat img { display: block; width: 100%; height: 100%; }
   white-space: normal;
 }
 .admin-section td.account { max-width: 155px; }
-.admin-section .account button { text-align: left; color: var(--accent-ink); font-weight: 600; }
-.admin-section .account button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.admin-section td.joke-count { text-align: right; }
+#joke-summary { margin-top: 10px; }
+.admin-section :is(.account, .joke-count) button { text-align: left; color: var(--accent-ink); font-weight: 600; }
+.admin-section :is(.account, .joke-count) button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .admin-live { color: var(--accent-ink); }
 .admin-live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 5px; }
 .account .admin-live { display: block; font-size: 12px; margin-top: 2px; }
@@ -1386,6 +1391,8 @@ bilu-cat, bilu-cat img { display: block; width: 100%; height: 100%; }
   .admin-section td.topic, .admin-section td.account { max-width: none; }
   .admin-section td.account { display: flex; justify-content: space-between; font-weight: 600; }
   .admin-section td:nth-child(3) { font-size: 12px; color: var(--muted); }
+  .admin-section td.joke-count { text-align: left; }
+  .admin-section td.joke-count::before { content: "冷笑话调用 "; color: var(--muted); }
   .admin-section td.number { grid-column: auto; white-space: normal; overflow-wrap: anywhere; text-align: left; }
   .admin-section td.number::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
   .admin-scroll { margin-top: 4px; }

@@ -150,18 +150,18 @@
           <div class="conversation" id="conversation">
             <section class="welcome" id="welcome">
               <div class="bilu-helper" id="bilu-helper">
-                <button type="button" class="welcome-mascot" aria-label="摸摸比鲁，听个笑话" title="摸摸比鲁，听个笑话" aria-controls="helper-bubble" aria-expanded="false">
+                <button type="button" class="welcome-mascot" aria-label="摸摸比鲁，打开冷笑话" title="摸摸比鲁，打开冷笑话" aria-controls="helper-bubble" aria-expanded="false">
                   <bilu-cat data-pose="idle" aria-hidden="true"><img src="/bilu.png" alt=""></bilu-cat>
                 </button>
                 <div id="helper-bubble" class="helper-bubble" hidden>
                   <button type="button" id="helper-close" class="tool-button" aria-label="收起气泡"><i class="icon-x" aria-hidden="true"></i></button>
-                  <button type="button" id="helper-invite">要不要听我<wbr>讲个笑话？<span>好呀<i class="icon-arrow-right" aria-hidden="true"></i></span></button>
+                  <button type="button" id="helper-invite">要不要听我<wbr>讲个冷笑话？<small>模型现编，会消耗额度</small><span>好呀<i class="icon-arrow-right" aria-hidden="true"></i></span></button>
                   <div id="helper-story" hidden>
                     <div aria-live="polite" aria-atomic="true">
                       <p id="joke-setup"></p>
                       <p id="joke-punchline"></p>
                     </div>
-                    <button type="button" id="helper-next"><i class="icon-refresh-cw" aria-hidden="true"></i>再讲一个</button>
+                    <button type="button" id="helper-next"><i class="icon-refresh-cw" aria-hidden="true"></i><span>再讲一个</span></button>
                   </div>
                 </div>
               </div>
@@ -273,7 +273,7 @@
             <div class="space-chart" id="space-chart" aria-label="每日上行和下行 Token 用量" hidden></div>
             <p class="space-chart-detail" id="space-chart-detail" aria-live="polite" hidden></p>
             <footer class="space-usage-footer">
-              <span>按浏览器所在时区统计</span>
+              <span>含冷笑话用量，按本地时区统计</span>
               <button type="button" class="space-text-button" id="space-export" disabled>导出 CSV</button>
             </footer>
           </section>

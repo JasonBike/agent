@@ -40,11 +40,11 @@
       </header>
       <div class="admin-scroll">
         <table>
-          <thead><tr><th>账号</th><th>最近的会话</th><th>最近活动</th><th>输入</th><th>输出</th><th>总 Token</th></tr></thead>
+          <thead><tr><th>账号</th><th>最近的会话</th><th>会话更新时间</th><th>冷笑话调用</th><th>输入</th><th>输出</th><th>总 Token</th></tr></thead>
           <tbody id="admin-users"></tbody>
         </table>
       </div>
-      <p class="space-card-note">Token 按浏览器所在时区统计，仅含保留会话中已上报的用量。— 表示所选时段没有用量记录。</p>
+      <p class="space-card-note">总 Token 包含保留会话和冷笑话调用的已上报用量，按浏览器所在时区统计。— 表示没有用量记录。</p>
     </section>
     <section class="space-card admin-section" id="admin-activity" aria-labelledby="admin-activity-title">
       <header class="space-card-head">
@@ -58,10 +58,29 @@
         </table>
       </div>
       <p id="admin-empty" class="admin-empty" hidden>所选时段没有更新的会话</p>
-      <footer class="admin-pages" hidden>
+      <footer class="admin-pages" id="conversation-pages" hidden>
         <button type="button" id="admin-prev" class="space-text-button">上一页</button>
         <span id="admin-page"></span>
         <button type="button" id="admin-next" class="space-text-button">下一页</button>
+      </footer>
+    </section>
+    <section class="space-card admin-section" id="admin-jokes" aria-labelledby="jokes-title">
+      <header class="space-card-head">
+        <h2 id="jokes-title">冷笑话调用</h2>
+        <select id="joke-owner" aria-label="按账号筛选冷笑话"><option value="">全部账号</option></select>
+      </header>
+      <p id="joke-summary" class="space-card-note"></p>
+      <div class="admin-scroll">
+        <table>
+          <thead><tr><th>账号</th><th>模型</th><th>请求时间</th><th>状态</th><th>耗时</th><th>输入</th><th>输出</th><th>总 Token</th></tr></thead>
+          <tbody id="joke-calls"></tbody>
+        </table>
+      </div>
+      <p id="joke-empty" class="admin-empty" hidden>所选时段没有冷笑话调用</p>
+      <footer class="admin-pages" id="joke-pages" hidden>
+        <button type="button" id="joke-prev" class="space-text-button">上一页</button>
+        <span id="joke-page"></span>
+        <button type="button" id="joke-next" class="space-text-button">下一页</button>
       </footer>
     </section>
   </main>

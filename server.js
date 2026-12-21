@@ -12,6 +12,7 @@ import hljs from 'highlight.js';
 import { openHistoryStore } from './history-store.js';
 import { openHistoryWriter } from './history-writer.js';
 import { activityStep } from './public/activity.js';
+import { createJokeGenerator } from './jokes.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4173);
@@ -63,6 +64,8 @@ const streams = new Map();
 const pendingApprovals = new Map();
 const pendingRpc = new Map();
 const historyTurns = new Map();
+const jokeGenerator = createJokeGenerator(rpc, readTokenUsage);
+const jokeUsers = new Set();
 const archiveOperations = new Set();
 let modelCatalogPromise;
 let modelCatalogUpdatedAt = 0;
@@ -280,6 +283,10 @@ function handleAppServerMessage(message) {
     return;
   }
   if (message.id !== undefined && typeof message.method === 'string') {
+    if (jokeGenerator.owns(message.params?.threadId)) {
+      writeRpc({ id: message.id, error: { code: -32601, message: 'Tools unavailable for jokes' } });
+      return;
+    }
     if (message.method.endsWith('/requestApproval')) approvalRequest(message);
     else writeRpc({ id: message.id, error: { code: -32601, message: 'Unsupported client request' } });
     return;
@@ -287,6 +294,7 @@ function handleAppServerMessage(message) {
   if (typeof message.method !== 'string') return;
   const threadId = message.params?.threadId || message.params?.thread?.id;
   if (!threadId) return;
+  if (jokeGenerator.handle(threadId, message.method, message.params)) return;
   if (message.method === 'serverRequest/resolved') {
     const approval = pendingApprovals.get(String(message.params.requestId));
     if (approval?.params.threadId === threadId) resolveApproval(approval);
@@ -379,6 +387,7 @@ async function startAppServer() {
   });
   appServer.on('error', (error) => console.error('Codex app-server failed:', error.message));
   appServer.on('exit', (code) => {
+    jokeGenerator.disconnect();
     pendingApprovals.clear();
     const error = new Error(`Codex app-server exited (${code ?? 'unknown'})`);
     for (const pending of pendingRpc.values()) { clearTimeout(pending.timeout); pending.reject(error); }
@@ -812,11 +821,16 @@ function adminOverview(params) {
   const since = Number(params.get('since'));
   const offset = Number(params.get('offset'));
   const owner = params.get('owner') || '';
+  const jokeOffset = Number(params.get('jokeOffset'));
+  const jokeOwner = params.get('jokeOwner') || '';
+  if (!Number.isSafeInteger(jokeOffset) || jokeOffset < 0) throw new Error('无效的页码');
   if (!Number.isSafeInteger(since) || since < 0 || since > until ||
       !Number.isSafeInteger(offset) || offset < 0) throw new Error('无效的时段或页码');
 
   const accounts = new Map(authState.users.map(user => [user.id, user.username || user.email || user.name]));
-  if (owner && !accounts.has(owner)) throw new Error('找不到该账号');
+  if ((owner && !accounts.has(owner)) || (jokeOwner && !accounts.has(jokeOwner))) throw new Error('找不到该账号');
+  const totals = historyStore.jokeTotals(since * 60000);
+  const byUser = new Map(totals.map(row => [row.owner, row]));
   const usage = new Map(historyStore.accountUsage(since, until).map(row => [row.owner, row]));
   const running = new Map();
   for (const run of historyTurns.values()) {
@@ -827,7 +841,8 @@ function adminOverview(params) {
   const users = Array.from(accounts, ([id, username]) => {
     const latest = historyStore.latestActivity(id);
     return {
-      id, username, running: running.get(id) || 0, usage: usage.get(id) || null,
+      id, username, running: (running.get(id) || 0) + Number(jokeUsers.has(id)), usage: usage.get(id) || null,
+      jokeCount: byUser.get(id)?.calls || 0,
       latestTitle: latest?.title, updatedAt: latest?.updatedAt,
     };
   });
@@ -856,7 +871,15 @@ function adminOverview(params) {
       usage: usage.measuredTurns ? usage : null,
     };
   });
-  return { users, conversations, fetchedAt: now, nextOffset: rows.length > limit ? offset + limit : null };
+  const jokes = { calls: 0, completed: 0, running: 0, measured: 0, totalTokens: 0 };
+  for (const row of totals) {
+    if (jokeOwner && row.owner !== jokeOwner) continue;
+    for (const key of ['calls', 'completed', 'running', 'measured', 'totalTokens']) jokes[key] += row[key] ?? 0;
+  }
+  const jokeRows = historyStore.jokeActivity(jokeOwner, since * 60000, limit + 1, jokeOffset);
+  jokes.nextOffset = jokeRows.length > limit ? jokeOffset + limit : null;
+  jokes.rows = jokeRows.slice(0, limit).map(({ owner, ...row }) => ({ ...row, username: accounts.get(owner) || '未知账号' }));
+  return { users, conversations, jokes, fetchedAt: now, pageSize: limit, nextOffset: rows.length > limit ? offset + limit : null };
 }
 
 async function serveAdmin(response, url, user) {
@@ -876,6 +899,40 @@ async function serveAdmin(response, url, user) {
   const content = await readFile(path.join(root, 'public', page ? 'admin.html' : 'admin.js'));
   response.writeHead(200, { ...headers, 'Content-Type': page ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8' });
   response.end(content);
+}
+
+async function handleJoke(request, response, user) {
+  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+  const { model: requested } = await readJson(request, 1024);
+  if (jokeUsers.has(user.id)) {
+    response.writeHead(429, headers).end(JSON.stringify({ error: '比鲁还在想上一条笑话，稍等一下。' }));
+    return;
+  }
+  jokeUsers.add(user.id);
+  try {
+    const models = await getModels();
+    const model = requested ? models.find(item => item.id === requested) : models.find(item => item.isDefault) || models[0];
+    if (!model) {
+      response.writeHead(400, headers).end(JSON.stringify({ error: '模型暂不可用，请换个模型再试。' }));
+      return;
+    }
+    const started = Date.now();
+    const run = { model: model.model || model.id, status: 'running' };
+    const id = await historyWriter.enqueue(() => historyStore.startJoke(user.id, run.model, started));
+    const joke = await jokeGenerator.generate(model, run);
+    run.duration = Date.now() - started;
+    await historyWriter.enqueue(() => historyStore.finishJoke(id, run));
+    if (!joke) {
+      const timeout = run.status === 'timeout';
+      response.writeHead(timeout ? 504 : 502, headers).end(JSON.stringify({ error: timeout ? '想得有点久，超时啦。' : '比鲁这次没想出来。' }));
+      return;
+    }
+    response.writeHead(200, headers).end(JSON.stringify(joke));
+  } catch {
+    response.writeHead(503, headers).end(JSON.stringify({ error: '笑话服务暂不可用。' }));
+  } finally {
+    jokeUsers.delete(user.id);
+  }
 }
 
 async function handleChat(request, response, user) {
@@ -1222,6 +1279,7 @@ async function serveUpload(response, user, file, preview) {
 async function main() {
   await loadAuthState();
   historyStore = await openHistoryStore(dataDirectory);
+  historyStore.interruptStaleJokes();
   historyWriter = await openHistoryWriter(dataDirectory, historyStore);
   await startAppServer();
   for (const { owner, id, archived } of historyStore.pendingArchives()) {
@@ -1334,7 +1392,8 @@ async function main() {
       const settingsPath = url.pathname.match(/^\/api\/conversations\/([^/]+)\/settings$/);
       if (settingsPath && ['PATCH', 'DELETE'].includes(request.method)) {
         await manageConversation(request, response, user, decodeURIComponent(settingsPath[1]));
-      } else if (request.method === 'POST' && url.pathname === '/api/codex') await handleChat(request, response, user);
+      } else if (request.method === 'POST' && url.pathname === '/api/jokes') await handleJoke(request, response, user);
+      else if (request.method === 'POST' && url.pathname === '/api/codex') await handleChat(request, response, user);
       else if (request.method === 'POST' && url.pathname === '/api/codex/steer') await steerTurn(request, response, user);
       else if (request.method === 'GET' && url.pathname === '/api/codex/stream') reconnectHistoryTurn(response, user, url.searchParams.get('conversationId'));
       else if (request.method === 'POST' && url.pathname === '/api/codex/stop') await stopTurn(request, response, user);

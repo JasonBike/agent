@@ -36,23 +36,9 @@ let inviteTimer;
 let dismissTimer;
 let invited = false;
 
-// Keep the little interlude independent of the conversation, drafts and model.
-const jokes = [
-  ['我写了一份减肥计划。', '第一步，先把家里的零食消灭掉。'],
-  ['我通过了人机验证。', '它只问我是不是机器人，又没问我是不是猫。'],
-  ['今天抓到一只没尾巴的老鼠。', '你说那叫无线鼠标。'],
-  ['你花了半小时给我装猫窝。', '我也没闲着，已经在包装箱里住了半小时。'],
-  ['你问我，凌晨四点跑酷有必要吗？', '当然，要不然白天怎么睡得着？'],
-  ['医生说我缺乏运动。', '你每天翻身都带着我一起翻，怎么能不算呢？'],
-  ['你说工作时别来打扰你。', '所以我没叫，只是把脸放在了你的摄像头前。'],
-  ['今天我学会了一个快捷键。', '按一下你的鼻子，就能打开罐头。'],
-  ['你问我为什么一直盯着空碗。', '我在等它刷新。'],
-  ['你说我身上全是毛，不能上床。', '我检查过了，你的床上也全是毛。'],
-  ['你给我买了自动喂食器。', '现在我每天早上叫醒你，一起看它出粮。'],
-  ['你问我为什么把杯子推下桌。', '我每天都得确认一下，重力还在不在。'],
-];
-let remaining = [];
-let lastJoke;
+const setup = document.getElementById('joke-setup');
+const punchline = document.getElementById('joke-punchline');
+let jokeRequest;
 
 function markInvited() {
   invited = true;
@@ -63,9 +49,11 @@ function markInvited() {
 function closeBubble() {
   if (bubble.hidden) return;
   clearTimeout(dismissTimer);
+  jokeRequest?.abort();
+  jokeRequest = null;
   bubble.hidden = true;
   welcome.setAttribute('aria-expanded', 'false');
-  if (kitten.dataset.pose === 'inviting') wake();
+  wake();
 }
 
 function dismissInvitation() {
@@ -82,25 +70,50 @@ function showBubble(asking) {
   story.hidden = asking;
   bubble.hidden = false;
   welcome.setAttribute('aria-expanded', 'true');
-  kitten.dataset.pose = asking ? 'inviting' : 'happy';
+  kitten.dataset.pose = asking ? 'inviting' : 'thinking';
   if (asking) dismissTimer = setTimeout(dismissInvitation, 14000);
 }
 
-function tellJoke() {
-  const fromInvite = document.activeElement === invite;
-  if (!remaining.length) remaining = [...jokes];
-  let index = Math.floor(Math.random() * remaining.length);
-  if (remaining[index] === lastJoke) index = (index + 1) % remaining.length;
-  [lastJoke] = remaining.splice(index, 1);
-  showBubble(false);
-  document.getElementById('joke-setup').textContent = lastJoke[0];
-  document.getElementById('joke-punchline').textContent = lastJoke[1];
-  if (!reducedMotion.matches) {
-    story.firstElementChild.animate([{ opacity: 0.4, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], 170);
-  }
+async function tellJoke() {
+  if (jokeRequest) return;
+  const request = new AbortController();
+  jokeRequest = request;
   clearTimeout(petTimer);
-  petTimer = setTimeout(wake, 1400);
-  if (fromInvite) next.focus({ preventScroll: true });
+  const fromInvite = document.activeElement === invite;
+  showBubble(false);
+  setup.textContent = '比鲁正在想冷笑话…';
+  punchline.textContent = '';
+  next.disabled = true;
+  next.querySelector('span').textContent = '生成中';
+  if (fromInvite) welcome.focus({ preventScroll: true });
+  try {
+    const response = await fetch('/api/jokes', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: document.getElementById('model-select').value }),
+      signal: request.signal,
+    });
+    const result = await response.json();
+    if (request.signal.aborted) return;
+    if (!response.ok) throw new Error(result.error || '这次没想出来。');
+    setup.textContent = result.setup;
+    punchline.textContent = result.punchline;
+    next.querySelector('span').textContent = '再讲一个';
+    kitten.dataset.pose = 'happy';
+    petTimer = setTimeout(wake, 1400);
+    if (!reducedMotion.matches) {
+      story.firstElementChild.animate([{ opacity: 0.4, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], 170);
+    }
+  } catch (error) {
+    if (request.signal.aborted) return;
+    setup.textContent = error instanceof TypeError || error instanceof SyntaxError ? '暂时连不上，稍后再试。' : error.message;
+    next.querySelector('span').textContent = '再试一次';
+    wake();
+  } finally {
+    if (jokeRequest === request) {
+      jokeRequest = null;
+      next.disabled = false;
+    }
+  }
 }
 
 function maybeInvite() {
@@ -131,7 +144,7 @@ document.addEventListener('visibilitychange', () => {
 
 function wake() {
   clearTimeout(napTimer);
-  if (!bubble.hidden && !invite.hidden) return;
+  if (jokeRequest || (!bubble.hidden && !invite.hidden)) return;
   kitten.dataset.pose = 'idle';
   napTimer = setTimeout(() => { kitten.dataset.pose = 'sleeping'; }, 20000);
 }
@@ -151,7 +164,17 @@ input.addEventListener('input', () => {
   closeBubble();
   if (welcome.offsetWidth) wake();
 });
-for (const button of [welcome, invite, next]) button.addEventListener('click', tellJoke);
+welcome.addEventListener('click', () => {
+  if (bubble.hidden) showBubble(true);
+  if (jokeRequest) return;
+  clearTimeout(petTimer);
+  kitten.dataset.pose = 'happy';
+  petTimer = setTimeout(() => {
+    if (!bubble.hidden && !invite.hidden) kitten.dataset.pose = 'inviting';
+    else wake();
+  }, 1400);
+});
+for (const button of [invite, next]) button.addEventListener('click', tellJoke);
 document.getElementById('helper-close').addEventListener('click', () => {
   closeBubble();
   welcome.focus({ preventScroll: true });

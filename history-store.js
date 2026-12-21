@@ -58,6 +58,19 @@ const schema = `
     cached INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL, turns INTEGER NOT NULL,
     PRIMARY KEY (owner, minute)
   );
+
+  CREATE TABLE IF NOT EXISTS joke_calls (
+    id INTEGER PRIMARY KEY, owner TEXT NOT NULL, model TEXT NOT NULL,
+    started INTEGER NOT NULL, duration INTEGER, status TEXT NOT NULL,
+    total INTEGER, input INTEGER, cached INTEGER, output INTEGER, reasoning INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS joke_time ON joke_calls(started);
+  CREATE INDEX IF NOT EXISTS joke_owner_time ON joke_calls(owner, started);
+  CREATE TEMP VIEW measured_usage AS
+    SELECT owner, minute, total, input, cached, output, reasoning, turns FROM token_minutes
+    UNION ALL
+    SELECT owner, started / 60000, total, input, cached, output, reasoning, 1
+      FROM joke_calls WHERE total IS NOT NULL;
 `;
 
 function contributions(messages) {
@@ -137,10 +150,20 @@ export async function openHistoryStore(dataDirectory) {
     turns = turns + excluded.turns`);
   const deleteMinute = db.prepare('DELETE FROM token_minutes WHERE owner = ? AND minute = ? AND turns = 0');
   const summary = db.prepare('SELECT conversations, prompts, attachments, unmeasured FROM account_stats WHERE owner = ?');
-  const usageRange = db.prepare(`SELECT minute, ${usageColumns} FROM token_minutes WHERE owner = ? AND minute BETWEEN ? AND ?`);
+  const usageRange = db.prepare(`SELECT minute, ${usageColumns} FROM measured_usage WHERE owner = ? AND minute BETWEEN ? AND ?`);
   const accountUsage = db.prepare(`SELECT owner, SUM(total) AS totalTokens, SUM(input) AS inputTokens,
     SUM(output) AS outputTokens, SUM(cached) AS cachedInputTokens, SUM(reasoning) AS reasoningOutputTokens,
-    SUM(turns) AS measuredTurns FROM token_minutes WHERE minute BETWEEN ? AND ? GROUP BY owner`);
+    SUM(turns) AS measuredTurns FROM measured_usage WHERE minute BETWEEN ? AND ? GROUP BY owner`);
+  const startJoke = db.prepare("INSERT INTO joke_calls (owner, model, started, status) VALUES (?, ?, ?, 'running')");
+  const finishJoke = db.prepare(`UPDATE joke_calls SET model=?, status=?, duration=?,
+    total=?, input=?, cached=?, output=?, reasoning=? WHERE id=?`);
+  const jokeTotals = db.prepare(`SELECT owner, COUNT(*) AS calls, SUM(status='completed') AS completed,
+    SUM(status='running') AS running, COUNT(total) AS measured, SUM(total) AS totalTokens
+    FROM joke_calls WHERE started >= ? GROUP BY owner`);
+  const jokeColumns = `SELECT owner, model, started, duration, status,
+    total AS totalTokens, input AS inputTokens, output AS outputTokens FROM joke_calls`;
+  const allJokes = db.prepare(`${jokeColumns} WHERE started >= ? ORDER BY started DESC, id DESC LIMIT ? OFFSET ?`);
+  const userJokes = db.prepare(`${jokeColumns} WHERE owner=? AND started >= ? ORDER BY started DESC, id DESC LIMIT ? OFFSET ?`);
   const latestActivity = db.prepare(`SELECT c.updated AS updatedAt, COALESCE(p.title, c.title) AS title
     FROM conversations c LEFT JOIN conversation_settings p ON p.conversation=c.row_id
     WHERE c.owner=? ORDER BY c.updated DESC, c.id DESC LIMIT 1`);
@@ -295,6 +318,15 @@ export async function openHistoryStore(dataDirectory) {
       return Boolean(ownedThread.get(owner, thread));
     },
     stats(owner) { return summary.get(owner); },
+    interruptStaleJokes() { db.exec("UPDATE joke_calls SET status='interrupted' WHERE status='running'"); },
+    startJoke(owner, model, started) { return startJoke.run(owner, model, started).lastInsertRowid; },
+    finishJoke(id, { model, status, duration, usage }) {
+      finishJoke.run(model, status, duration, ...tokenFields.map(key => usage?.[key] ?? null), id);
+    },
+    jokeTotals(since) { return jokeTotals.all(since); },
+    jokeActivity(owner, since, limit, offset) {
+      return owner ? userJokes.all(owner, since, limit, offset) : allJokes.all(since, limit, offset);
+    },
     accountUsage(startMinute, endMinute) { return accountUsage.all(startMinute, endMinute); },
     latestActivity(owner) { return latestActivity.get(owner); },
     activity(owner, since, limit, offset) {
