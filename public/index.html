@@ -215,6 +215,15 @@
               </section>
             </div>
             <div class="composer-actions">
+              <button type="button" id="context-meter" aria-label="上下文用量" title="上下文用量" popovertarget="context-card" hidden><span>—</span></button>
+              <section id="context-card" popover>
+                <header><strong>上下文</strong><button type="button" class="tool-button" popovertarget="context-card" popovertargetaction="hide" aria-label="关闭"><i class="icon-x"></i></button></header>
+                <progress max="100"></progress><p id="context-size"></p>
+                <dl id="context-stats"></dl>
+                <button type="button" data-action="compact"><i class="icon-minimize-2"></i>精简当前上下文</button>
+                <button type="button" data-action="summary"><i class="icon-git-branch"></i>总结并开启新会话</button>
+                <small>两项操作均会调用模型，保留聊天记录。新会话只继承文字总结。</small>
+              </section>
               <button class="stop hidden" type="button" id="stop" aria-label="停止生成" title="停止生成"></button>
               <button class="send" type="submit" id="send" aria-label="发送消息"><i class="icon-arrow-up" aria-hidden="true"></i></button>
             </div>
@@ -239,6 +248,10 @@
             <button class="space-back" id="close-workspace" type="button"><i class="icon-arrow-left" aria-hidden="true"></i>返回对话</button>
           </div>
         </header>
+        <details class="space-card archive-directory" id="favorites">
+          <summary><i class="icon-bookmark"></i>收藏的回答<i class="icon-chevron-down"></i></summary>
+          <div id="favorite-list"></div>
+        </details>
         <details class="space-card archive-directory" id="archive-directory">
           <summary><i class="icon-archive" aria-hidden="true"></i>归档目录<i class="icon-chevron-down" aria-hidden="true"></i></summary>
           <div class="archive-contents">
@@ -312,6 +325,19 @@
       </div>
     </section>
   </main>
+  <aside id="preview" aria-label="文件预览" hidden>
+    <header><strong></strong><button type="button" id="preview-mode">源码</button>
+      <a class="tool-button" aria-label="下载" title="下载"><i class="icon-download"></i></a>
+      <button class="tool-button" id="expand-preview" title="展开" aria-label="展开"><i class="icon-maximize-2"></i></button>
+      <button class="tool-button" id="close-preview" aria-label="关闭预览"><i class="icon-x"></i></button>
+    </header><div id="preview-body"></div>
+  </aside>
+  <button type="button" id="ask-selection" hidden>引用追问</button>
+  <div id="cat-note" role="status" hidden>
+    <bilu-cat aria-hidden="true"><img src="/bilu.png" alt=""></bilu-cat>
+    <button type="button" id="cat-note-text"></button>
+    <button type="button" class="tool-button" aria-label="关闭提醒"><i class="icon-x"></i></button>
+  </div>
 </div>
 <p id="history-action-status" class="history-action-status" role="status" hidden></p>
 <dialog class="theme-dialog" id="theme-dialog" aria-labelledby="theme-heading">

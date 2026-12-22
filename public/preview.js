@@ -1,0 +1,114 @@
+const panel = document.querySelector('#preview');
+const content = panel.querySelector('#preview-body');
+const mode = panel.querySelector('#preview-mode');
+const download = panel.querySelector('a');
+let current;
+
+export function closePreview() {
+  current?.abort();
+  current = null;
+  if (download.href.startsWith('blob:')) URL.revokeObjectURL(download.href);
+  download.removeAttribute('href');
+  content.replaceChildren();
+  panel.hidden = true;
+  panel.classList.remove('expanded');
+  mode.onclick = null;
+}
+panel.querySelector('#close-preview').onclick = closePreview;
+panel.querySelector('#expand-preview').onclick = () => panel.classList.toggle('expanded');
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !document.querySelector('dialog[open], :popover-open')) closePreview();
+});
+
+function table(text, separator) {
+  const grid = document.createElement('table');
+  let row = grid.insertRow(), field = '', quoted = false, count = 0;
+  for (let i = 0; i <= text.length; i++) {
+    const char = text[i];
+    if (char === '"') {
+      if (quoted && text[i + 1] === '"') { field += '"'; i++; }
+      else quoted = !quoted;
+    } else if (char === undefined || (!quoted && (char === separator || char === '\n'))) {
+      row.insertCell().textContent = field.replace(/\r$/, '');
+      field = '';
+      if (++count >= 10000 || grid.rows.length >= 501) {
+        content.append('仅预览前 500 行或 10,000 个单元格');
+        break;
+      }
+      if (char === '\n') row = grid.insertRow();
+    } else field += char;
+  }
+  content.append(grid);
+}
+
+function documentFrame(html) {
+  // Parse in an inert template. No scripts, external requests, forms or navigation.
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  for (const el of template.content.querySelectorAll('script,meta,base,iframe,object,embed,link,form,svg,math,template')) el.remove();
+  for (const link of template.content.querySelectorAll('[href]')) link.removeAttribute('href');
+  const frame = document.createElement('iframe');
+  frame.title = '静态文档预览';
+  frame.setAttribute('sandbox', '');
+  frame.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+    <style>body{font:15px/1.7 system-ui;padding:16px;color:#213732;overflow-wrap:anywhere}pre{white-space:pre-wrap}img{max-width:100%}</style>${template.innerHTML}`;
+  content.append(frame);
+}
+
+export async function preview(name, url, source) {
+  closePreview();
+  const request = current = new AbortController();
+  const ext = name.split('.').pop().toLowerCase();
+  panel.hidden = false;
+  panel.querySelector('strong').textContent = name;
+  download.href = url || URL.createObjectURL(new Blob([source], { type: 'application/octet-stream' }));
+  download.download = name;
+  mode.hidden = true;
+  if (/^(png|jpe?g|gif|webp)$/.test(ext) && url) {
+    const image = new Image();
+    image.alt = name;
+    image.src = url + '?preview=1';
+    content.append(image);
+    return;
+  }
+  content.textContent = '正在读取…';
+  try {
+    if (url) {
+      const response = await fetch(url, { signal: request.signal });
+      if (!response.ok) throw new Error('文件暂不可用');
+      if (Number(response.headers.get('content-length')) > 2_000_000 || /^(pdf|zip|docx?|xlsx?|pptx?|rtf|odt|ods|odp)$/.test(ext)) {
+        request.abort();
+        throw new Error('该文件暂不支持预览，可点击上方下载。');
+      }
+      source = await response.text();
+      if (source.includes('\0')) throw new Error('请下载后查看二进制文件。');
+    }
+    if (request !== current) return;
+    let raw = false;
+    mode.hidden = !/^(html?|md|markdown|csv|tsv|diff|patch)$/.test(ext);
+    function paint() {
+      content.replaceChildren();
+      mode.textContent = raw ? '预览' : '源码';
+      if (!raw && /^(html?|md|markdown)$/.test(ext)) {
+        documentFrame(ext.startsWith('h') ? source : window.markdownit({ html:false }).render(source));
+      } else if (!raw && /^(csv|tsv)$/.test(ext)) table(source, ext === 'csv' ? ',' : '\t');
+      else {
+        const pre = document.createElement('pre');
+        if (!raw && /^(diff|patch)$/.test(ext) && source.length < 300000) {
+          for (const line of source.split('\n')) {
+            const span = document.createElement('span');
+            span.textContent = line + '\n';
+            span.className = line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : '';
+            pre.append(span);
+          }
+        } else pre.textContent = source;
+        content.append(pre);
+      }
+    }
+    mode.onclick = () => { raw = !raw; paint(); };
+    paint();
+  } catch (error) {
+    if (current === request) content.textContent = error.message;
+  }
+}

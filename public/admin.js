@@ -86,6 +86,13 @@ function accountRow(account) {
     calls.append(details);
   } else calls.textContent = '0 次';
   addUsage(row, account.usage);
+  const edit = document.createElement('button');
+  const { concurrency, daily, spent } = account.limits;
+  edit.textContent = concurrency || daily ? (concurrency || '∞') + ' 并发 · ' + (daily ? formatNumber.format(daily) : '不限') : '设置限额';
+  edit.className = 'space-text-button';
+  edit.title = '今日已用 ' + formatNumber.format(spent) + ' Token';
+  edit.onclick = () => editLimits(account);
+  cell(row, '账号限额', '').append(edit);
   return row;
 }
 
@@ -128,6 +135,7 @@ function clearJokes() {
 
 function render(data) {
   const { users, conversations } = data;
+  renderInsights(data);
   pageSize = data.pageSize;
   const measured = users.filter(user => user.usage);
   const total = measured.reduce((sum, user) => sum + user.usage.totalTokens, 0);
@@ -137,8 +145,8 @@ function render(data) {
   $('#admin-coverage').textContent = `${measured.length} 个账号有用量记录`;
   $('#admin-users').replaceChildren(...users.map(accountRow));
   const sorted = [...users].sort((a, b) => a.username.localeCompare(b.username, 'zh-CN'));
-  for (const select of [owner, jokeOwner]) {
-    const selected = select.value;
+  for (const select of [owner, jokeOwner, $('#insight-owner')]) {
+    const selected = select === jokeOwner ? jokeOwner.value : owner.value;
     select.replaceChildren(new Option('全部账号', ''), ...sorted.map(user => new Option(user.username, user.id)));
     select.value = selected;
   }
@@ -156,6 +164,8 @@ function render(data) {
 
 function clearPanel() {
   clearJokes();
+  $('#insights').hidden = true;
+  $('#limits-dialog').close();
   jokeOwner.replaceChildren(new Option('全部账号', ''));
   $('#admin-users').replaceChildren();
   $('#admin-conversations').replaceChildren();
@@ -173,7 +183,7 @@ async function load() {
   request = pending;
   refresh.disabled = true;
   status.classList.remove('error');
-  const params = new URLSearchParams({ since: startMinute(), offset, owner: owner.value, jokeOffset, jokeOwner: jokeOwner.value });
+  const params = new URLSearchParams({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone, since: startMinute(), offset, owner: owner.value, jokeOffset, jokeOwner: jokeOwner.value });
   try {
     const response = await fetch(`/api/admin/overview?${params}`, { cache: 'no-store', signal: pending.signal });
     if (pending.signal.aborted) return;
@@ -231,3 +241,84 @@ window.addEventListener('pageshow', () => void load());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
 setInterval(() => { if (!document.hidden && !request) void load(); }, 15000);
 restoreTheme();
+
+$('#insight-owner').onchange = event => showOwner(event.target.value);
+
+function editLimits(account) {
+  const dialog = $('#limits-dialog'), form = $('#limits-form');
+  form.querySelector('h2').textContent = account.username + ' · 限额';
+  for (const key of ['concurrency', 'daily']) form.elements[key].value = account.limits[key];
+  const error = form.querySelector('.error');
+  error.textContent = '';
+  form.querySelector('[type=button]').onclick = () => dialog.close();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const { concurrency, daily } = form.elements;
+    const submit = form.querySelector('.workspace-new');
+    submit.disabled = true;
+    try {
+      const response = await fetch('/api/admin/limits', { method:'POST', headers:{ 'Content-Type':'application/json' },
+        body:JSON.stringify({ owner:account.id, concurrency:concurrency.valueAsNumber, daily:daily.valueAsNumber }) });
+      if (!response.ok) throw new Error('限额保存失败，请检查权限和数值。');
+      dialog.close();
+      void load();
+    } catch (e) { error.textContent = e.message; }
+    finally { submit.disabled = false; }
+  };
+  dialog.showModal();
+}
+
+function renderInsights({ insights, users, fetchedAt }) {
+  $('#insights').hidden = false;
+  const { daily, models, ranking } = insights;
+  const trend = $('#daily-trend');
+  trend.replaceChildren();
+  trend.previousElementSibling.textContent = '每日趋势 · 最近最多 30 天 · 输入 / 输出';
+  const days = new Map();
+  const count = Math.min(30, Number(period.value) || 30);
+  for (let i = count - 1; i >= 0; i--) {
+    const date = new Date(fetchedAt);
+    date.setDate(date.getDate() - i);
+    days.set(date.toDateString(), { label: (date.getMonth()+1) + '/' + date.getDate(), input:0, output:0 });
+  }
+  for (const row of daily) {
+    const day = days.get(new Date(row.minute * 60000).toDateString());
+    if (day) { day.input += row.input; day.output += row.output; }
+  }
+  const peak = Math.max(1, ...[...days.values()].map(day => day.input + day.output));
+  for (const day of days.values()) {
+    const bar = document.createElement('button');
+    bar.title = day.label + '  输入 ' + formatNumber.format(day.input) + '  输出 ' + formatNumber.format(day.output);
+    bar.setAttribute('aria-label', bar.title);
+    bar.onclick = () => { $('#daily-trend').previousElementSibling.textContent = bar.title; };
+    for (const key of ['output','input']) {
+      const stripe = document.createElement('span');
+      stripe.style.height = (day[key] * 100 / peak) + '%';
+      stripe.style.background = 'var(--chart-' + key + ')';
+      bar.append(stripe);
+    }
+    bar.dataset.date = day.label;
+    trend.append(bar);
+  }
+  const alerts = [];
+  for (const { username, limits } of users) {
+    if (limits.daily && limits.spent >= limits.daily * .8) alerts.push(username + ' 今日已用预算的 ' + Math.floor(limits.spent / limits.daily * 100) + '%');
+  }
+  const values = [...days.values()].map(day => day.input + day.output);
+  const today = values.pop();
+  const mean = values.reduce((a,b) => a+b,0) / values.length;
+  if (values.length >= 3 && mean > 0 && today > 2 * mean) alerts.push('今天的用量已超过所选趋势中前 ' + values.length + ' 天均值的两倍');
+  $('#admin-alerts').textContent = alerts.join(' · ');
+  const total = models.reduce((sum,row) => sum + row.total,0);
+  for (const [target, rows] of [['#model-share', models], ['#top-chats', ranking]]) {
+    const list = $(target);
+    list.textContent = rows.length ? '' : '暂无用量记录';
+    for (const row of rows) {
+      const item = document.createElement('p'), label = document.createElement('span');
+      label.textContent = row.model ?? (row.username + ' · ' + row.title);
+      label.title = label.textContent;
+      item.append(label, (row.model && total ? (row.total / total * 100).toFixed(1) + '% · ' : '') + formatNumber.format(row.total));
+      list.append(item);
+    }
+  }
+}

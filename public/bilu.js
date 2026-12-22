@@ -31,6 +31,7 @@ const dock = document.getElementById('helper-dock');
 const shortScreen = matchMedia('(max-height: 500px)');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let napTimer;
+let helperPose = 'idle';
 let petTimer;
 let inviteTimer;
 let dismissTimer;
@@ -145,7 +146,8 @@ document.addEventListener('visibilitychange', () => {
 function wake() {
   clearTimeout(napTimer);
   if (jokeRequest || (!bubble.hidden && !invite.hidden)) return;
-  kitten.dataset.pose = 'idle';
+  kitten.dataset.pose = helperPose;
+  if (helperPose !== 'idle') return;
   napTimer = setTimeout(() => { kitten.dataset.pose = 'sleeping'; }, 20000);
 }
 
@@ -219,11 +221,17 @@ export function setCatPose(view, pose) {
   if (!cat) return;
   if (cat.dataset.pose !== pose) cat.dataset.pose = pose;
   if (brand.dataset.pose !== pose) brand.dataset.pose = pose;
+  if (currentCat === cat && helperPose !== pose) {
+    helperPose = pose;
+    if (bubble.hidden) wake();
+  }
   if (pose !== 'happy' && pose !== 'idle') return;
 
   function settle() {
     if (currentCat === cat) {
       brand.dataset.pose = 'idle';
+      helperPose = 'idle';
+      if (bubble.hidden) wake();
       currentCat = null;
     }
     cat.replaceWith(cat.querySelector('img'));

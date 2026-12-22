@@ -45,6 +45,16 @@ Clicking the cat opens an invitation. Accepting it or requesting another joke st
 
 The admin panel lists calls by account and period, with model, request time, duration, status and reported token counts. The SQLite table `joke_calls` stores metadata only. Measured usage, including any reported for failed attempts, contributes to account and workspace totals. Missing measurements appear as a dash. Joke calls do not create chat entries or increase the message count.
 
+## Conversation tools
+
+The ring beside Send estimates context use from the most recent Codex request's total tokens and reported model context window. The breakdown sums the current turn's measured increments. A dash means no snapshot is available. At 80% the cat suggests reviewing the context. The separate weekly warning uses existing account snapshots from this page, with a threshold of three percentage points in 30 minutes within one reset period. These hints and activity animations use no model calls.
+
+**精简当前上下文** requests native Codex compaction on the current thread. **总结并开启新会话** asks the model for a handoff and opens a new conversation containing that summary. If you switch away or start writing, use **接续总结** on the answer. Both operations can consume quota. Branches copy the selected prefix as Web messages and send its text once when starting the new thread. Original attachment contents and tool state are excluded. A branch over 500,000 serialized characters needs a summary first.
+
+Drafts, attachment references and reading positions are held in this browser's local storage under the Web account and conversation IDs. Clear site data to remove them on a shared device. Bookmarks live in SQLite and disappear when the source conversation is deleted. Search results include an excerpt and jump to the first matching message when opened.
+
+Generated deliverables can be placed in the assigned per-turn directory under `.data/outputs`. The server copies up to five regular files of at most 20 MB each into the account's uploads when the turn finishes. The original files and the preview copies take disk space. No arbitrary path from a message is served. Preview accepts code blocks and uploads, with a 2 MB limit on text file previews. HTML and Markdown use a sandboxed static preview with scripts and remote assets disabled.
+
 ## Workspace and usage
 
 The top bar shows the remaining percentage and reset time for the account's 5-hour and weekly Codex limits when app-server provides them. It refreshes once per minute. API-key-only sessions may not expose ChatGPT subscription limits.
@@ -55,7 +65,13 @@ Use the paperclip button to add up to five files per message, up to 20 MB per fi
 
 ## Activity dashboard
 
-The read-only dashboard at `/admin` shows registered accounts, recent conversation titles, running tasks, joke calls and measured token usage. The account list and session list cover this server's local data. Deleting a conversation removes its contribution to stored token totals. Joke records are independent of conversations.
+The dashboard at `/admin` shows registered accounts, recent conversation titles, running tasks, joke calls and measured token usage. The account list and session list cover this server's local data. Deleting a conversation removes its contribution to stored token totals. Joke records are independent of conversations.
+
+Filter the usage trend, model breakdown and eight highest-usage conversations by account. Unknown historical models are grouped together. Daily trends use browser-local dates for up to 30 days. Alerts cover 80% of a configured budget and today's usage exceeding twice the prior daily average over at least three preceding days.
+
+Admins can set concurrency and daily measured Token budgets per Web account. Both default to zero (unlimited). Budgets include cached tokens and jokes, count by turn start on the server's local day, and retain usage from conversations deleted after this upgrade. They are admission checks. In-flight work can exceed the budget, and unreported usage or usage on another deployment cannot be counted. Legacy requests without a conversation ID are disabled for accounts with a daily budget.
+
+All accounts continue to share the configured Codex login. Optionally set `BILU_USER_WORKSPACES=1` to start and resume chats in separate working directories under `.data/workspaces/<account-id>`. This changes the current directory only. The process, OS file permissions and credentials remain shared. Use only with trusted users.
 
 Grant dashboard access to an existing web account from the project directory on the server. Use the same OS user and persistent `.data` volume as the service. For example, to grant access to `tom`, run
 

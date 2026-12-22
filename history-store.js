@@ -59,6 +59,16 @@ const schema = `
     PRIMARY KEY (owner, minute)
   );
 
+  CREATE TABLE IF NOT EXISTS account_limits (
+    owner TEXT PRIMARY KEY, concurrency INTEGER NOT NULL, daily INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS removed_usage (
+    owner TEXT NOT NULL, minute INTEGER NOT NULL, total INTEGER NOT NULL, PRIMARY KEY(owner, minute)
+  );
+  CREATE TABLE IF NOT EXISTS bookmarks (
+    conversation INTEGER REFERENCES conversations(row_id) ON DELETE CASCADE,
+    position INTEGER, excerpt TEXT, saved INTEGER, PRIMARY KEY(conversation, position)
+  );
   CREATE TABLE IF NOT EXISTS joke_calls (
     id INTEGER PRIMARY KEY, owner TEXT NOT NULL, model TEXT NOT NULL,
     started INTEGER NOT NULL, duration INTEGER, status TEXT NOT NULL,
@@ -78,7 +88,9 @@ function contributions(messages) {
   let unmeasured = 0;
   const attachments = new Set();
   const minutes = new Map();
+  const models = [];
   for (const message of messages) {
+    if (message.inherited) continue;
     for (const { id } of message.attachments || []) if (id) attachments.add(id);
     if (message.role === 'user') {
       prompts++;
@@ -87,12 +99,13 @@ function contributions(messages) {
       const row = minutes.get(minute) || [0, 0, 0, 0, 0, 0];
       for (const [index, field] of tokenFields.entries()) row[index] += message.usage[field] || 0;
       row[5]++;
+      models.push([minute, message.model || '模型未知', message.usage.totalTokens]);
       minutes.set(minute, row);
     } else if (message.status !== 'running') {
       unmeasured++;
     }
   }
-  return { prompts, unmeasured, attachments: [...attachments], minutes: [...minutes], status: messages.at(-1)?.status };
+  return { prompts, unmeasured, attachments: [...attachments], minutes: [...minutes], models, status: messages.at(-1)?.status };
 }
 
 export async function openHistoryStore(dataDirectory) {
@@ -235,12 +248,13 @@ export async function openHistoryStore(dataDirectory) {
   }
 
   const listColumns = `c.id, c.thread AS threadId, c.created AS createdAt, c.updated AS updatedAt, c.revision, ${metadata}`;
-  const findSummary = db.prepare(`SELECT ${listColumns} FROM conversations c ${settingsJoin} WHERE c.owner=? AND c.id=?`);
+  const findSummary = db.prepare(`SELECT ${listColumns}, json_extract(c.stats,'$.status') AS status FROM conversations c ${settingsJoin} WHERE c.owner=? AND c.id=?`);
   const pageOrder = 'AND COALESCE(p.archived, 0)=? ORDER BY pinned DESC, c.updated DESC, c.id DESC LIMIT ? OFFSET ?';
   const listPage = db.prepare(`SELECT ${listColumns} FROM conversations c ${settingsJoin} WHERE c.owner=? ${pageOrder}`);
-  const searchPage = db.prepare(`SELECT ${listColumns} FROM search_index JOIN conversations c ON c.row_id=search_index.rowid
+  const excerpt = column => `substr(${column}, max(1, instr(${column}, ?) - 12), 58) AS excerpt`;
+  const searchPage = db.prepare(`SELECT ${listColumns}, ${excerpt('search_index.content')} FROM search_index JOIN conversations c ON c.row_id=search_index.rowid
     ${settingsJoin} WHERE search_index MATCH ? AND c.owner=? ${pageOrder}`);
-  const shortSearchPage = db.prepare(`SELECT ${listColumns} FROM conversations c JOIN search_index s ON s.rowid=c.row_id
+  const shortSearchPage = db.prepare(`SELECT ${listColumns}, ${excerpt('s.content')} FROM conversations c JOIN search_index s ON s.rowid=c.row_id
     ${settingsJoin} WHERE c.owner=? AND instr(s.content,?)>0 ${pageOrder}`);
 
   // Limit the page before reading its per-conversation usage breakdown.
@@ -253,12 +267,60 @@ export async function openHistoryStore(dataDirectory) {
   const userActivity = db.prepare(`${activityColumns} WHERE c.owner=? AND c.updated>=?
     ORDER BY c.updated DESC, c.id DESC LIMIT ? OFFSET ?`);
 
+  const keepUsage = db.prepare(`INSERT INTO removed_usage VALUES (?, ?, ?)
+    ON CONFLICT(owner,minute) DO UPDATE SET total=total+excluded.total`);
+  const spent = db.prepare(`SELECT COALESCE(SUM(total),0) AS spent FROM (
+    SELECT total FROM measured_usage WHERE owner=? AND minute>=?
+    UNION ALL SELECT total FROM removed_usage WHERE owner=? AND minute>=?)`);
+  const limits = db.prepare('SELECT concurrency,daily FROM account_limits WHERE owner=?');
+  const setLimits = db.prepare('INSERT OR REPLACE INTO account_limits VALUES (?,?,?)');
+  const daily = db.prepare(`SELECT minute, SUM(input) AS input, SUM(output) AS output
+    FROM measured_usage WHERE minute>=? AND (?='' OR owner=?) GROUP BY minute ORDER BY minute`);
+  // Aggregate only the compact counters. Legacy conversations have no per-turn model name.
+  const ranking = db.prepare(`SELECT coalesce(p.title,c.title) AS title,c.owner,
+    sum(json_extract(m.value,'$[1][0]')) AS total FROM conversations c
+    LEFT JOIN conversation_settings p ON c.row_id=p.conversation,
+    json_each(c.stats,'$.minutes') m
+    WHERE c.updated>=?*60000 AND (?='' OR c.owner=?) AND json_extract(m.value,'$[0]')>=?
+    GROUP BY c.row_id ORDER BY total DESC LIMIT 8`);
+  const breakdown = db.prepare(`SELECT model,SUM(tokens) AS total FROM (
+    SELECT json_extract(m.value,'$[1]') AS model,json_extract(m.value,'$[2]') AS tokens
+    FROM conversations c,json_each(c.stats,'$.models') m
+    WHERE c.updated>=?*60000 AND (?='' OR c.owner=?) AND json_extract(m.value,'$[0]')>=?
+    UNION ALL SELECT model,total FROM joke_calls WHERE started>=?*60000 AND (?='' OR owner=?) AND total IS NOT NULL
+    ) GROUP BY model ORDER BY total DESC`);
+  const bookmarks = db.prepare(`SELECT c.id, b.position, b.excerpt, coalesce(p.title,c.title) AS title,
+    coalesce(p.archived,0) AS archived FROM bookmarks b JOIN conversations c ON b.conversation=c.row_id
+    LEFT JOIN conversation_settings p ON p.conversation=c.row_id WHERE c.owner=? ORDER BY b.saved DESC`);
   function summaryOf(row) {
     const { row_id, owner, messages, stats, ...summary } = row;
     return summary;
   }
 
   return {
+    bookmarks(owner) { return bookmarks.all(owner); },
+    bookmark(owner, id, position, enabled) {
+      const row = find.get(owner, id);
+      if (!row || !Number.isSafeInteger(position) || position < 0) throw new Error('找不到这条消息');
+      const message = JSON.parse(row.messages)[position];
+      if (!enabled) {
+        db.prepare('DELETE FROM bookmarks WHERE conversation=? AND position=?').run(row.row_id, position);
+      } else {
+        if (message?.role !== 'assistant' || !message.text || message.status === 'running') throw new Error('请等待回复保存后再收藏');
+        db.prepare('INSERT OR REPLACE INTO bookmarks VALUES (?,?,?,?)').run(row.row_id, position, message.text.slice(0, 130), Date.now());
+      }
+    },
+    limits(owner, start) {
+      return { concurrency: 0, daily: 0, ...limits.get(owner), ...spent.get(owner, start, owner, start) };
+    },
+    setLimits(owner, concurrency, budget) { setLimits.run(owner, concurrency, budget); },
+    insights(owner, since, dayStart) {
+      return {
+        daily: daily.all(dayStart, owner, owner),
+        ranking: ranking.all(since, owner, owner, since),
+        models: breakdown.all(since, owner, owner, since, since, owner, owner),
+      };
+    },
     save(conversations, { indexText = true, recover = false } = {}) {
       transaction(() => { for (const conversation of conversations) writeConversation(conversation, indexText, recover); });
     },
@@ -276,9 +338,9 @@ export async function openHistoryStore(dataDirectory) {
       const page = [Number(archived), limit, offset];
       if (!query) return listPage.all(owner, ...page);
       const normalized = query.toLowerCase();
-      if ([...normalized].length < 3) return shortSearchPage.all(owner, normalized, ...page);
+      if ([...normalized].length < 3) return shortSearchPage.all(normalized, owner, normalized, ...page);
       const phrase = '"' + normalized.replaceAll('"', '""') + '"';
-      return searchPage.all(phrase, owner, ...page);
+      return searchPage.all(normalized, phrase, owner, ...page);
     },
     manage(owner, id, change) {
       return transaction(() => {
@@ -289,6 +351,7 @@ export async function openHistoryStore(dataDirectory) {
         }
         if (change.remove) {
           markDeleted.run(owner, id);
+          for (const [minute, counts] of JSON.parse(row.stats).minutes) keepUsage.run(owner, minute, counts[0]);
           searchDelete.run(row.row_id);
           updateContributions(owner, JSON.parse(row.stats), null);
           remove.run(row.row_id);

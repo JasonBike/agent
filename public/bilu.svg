@@ -20,6 +20,8 @@
       12%, 36% { transform: translate(16px,-47px) rotate(18deg); }
       24%, 46% { transform: translate(8px,-42px) rotate(-12deg); }
     }
+    .reading { display: none; }
+    :host([data-pose="thinking"]) .reading { display: inline; }
     :host([data-pose="thinking"]) .face { animation-duration: 2.7s; }
     :host([data-pose="thinking"]) .look { transform: translate(-3px, -7px); }
     :host([data-pose="waiting"]) .question { display: inline; animation: ask 1.25s ease-in-out infinite; }
@@ -438,7 +440,16 @@
             <path d="M89 53 Q143 44 170 51 M86 64 Q144 62 164 78 M83 72 Q124 81 142 95" fill="none" stroke="#7c4129" stroke-width="2.3"/>
           </g>
         </g>
+        <g class="reading" fill="#d8f7ff" fill-opacity=".12" stroke="#402e42" stroke-width="7">
+          <circle cx="-61" cy="10" r="44"/><circle cx="61" cy="10" r="44"/>
+          <path d="M-17 8 Q0 -4 17 8 M-106 4 L-130 -5 M106 4 L130 -5" fill="none"/>
+        </g>
       </g>
+    </g>
+    <g class="reading" stroke="#295b54" stroke-width="6" stroke-linejoin="round">
+      <path fill="#6ac8ae" d="M95 383 Q187 364 256 400 Q330 363 417 383 L401 465 Q330 453 256 481 Q182 453 111 465Z"/>
+      <path fill="#fff8db" d="M107 374 Q190 353 256 391 Q321 353 405 374 L392 454 Q320 443 256 474 Q190 443 120 454Z"/>
+      <path d="M256 391 V474 M169 398 L222 407 M292 407 L342 398 M178 420 L226 429 M288 429 L338 420" stroke-width="4" fill="none"/>
     </g>
     <g class="keyboard">
       <rect x="73" y="425" width="366" height="60" rx="20" fill="#585d86" stroke="#382c47" stroke-width="6"/>
@@ -492,6 +503,9 @@
       </g>
     </g>
     <g class="question">
+      <path d="M372 417 L360 319" stroke="#804931" stroke-width="13"/>
+      <rect x="305" y="254" width="126" height="83" rx="18" fill="#ffedbd" stroke="#864e2e" stroke-width="7" transform="rotate(-6 367 295)"/>
+      <path d="M340 295 l18 16 37 -40" fill="none" stroke="#30896b" stroke-width="12" stroke-linecap="round"/>
       <path d="M24 120 C23 63 106 73 91 112 Q87 124 61 136 Q53 141 57 151" fill="none" stroke="#ff9032" stroke-width="19"/>
       <ellipse cx="55" cy="187" rx="12" ry="12" fill="#ff9032"/>
     </g>

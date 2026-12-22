@@ -33,6 +33,26 @@
       <article><i class="icon-activity" aria-hidden="true"></i><span>正在生成</span><strong id="admin-running">—</strong></article>
       <article><i class="icon-chart-no-axes-column" aria-hidden="true"></i><span>总 Token</span><strong id="admin-total">—</strong></article>
     </div>
+    <section class="space-card admin-section" id="insights">
+      <header class="space-card-head"><h2>用量分析</h2><select id="insight-owner" aria-label="分析账号"></select></header>
+      <p id="admin-alerts" role="status"></p>
+      <p class="space-card-note">每日趋势 · 最近最多 30 天 · 输入 / 输出</p>
+      <div id="daily-trend"></div>
+      <div class="insight-columns">
+        <div><h3>模型占比 · 按 Token</h3><div id="model-share"></div></div>
+        <div><h3>高用量会话 · 前八名</h3><div id="top-chats"></div></div>
+      </div>
+    </section>
+    <dialog id="limits-dialog">
+      <form id="limits-form">
+        <h2>账号限额</h2>
+        <label>同时运行的任务数<input type="number" name="concurrency" required min="0" max="100"></label>
+        <label>每日 Token 预算（含缓存）<input type="number" name="daily" required min="0"></label>
+        <p class="space-card-note">0 表示不限。按服务器自然日计算，包含冷笑话和删除会话的已记录用量。达到预算后暂停新任务，运行中的任务可继续。</p>
+        <p class="error" role="alert"></p>
+        <div class="space-actions"><button type="button" class="space-back">取消</button><button class="workspace-new">保存</button></div>
+      </form>
+    </dialog>
     <section class="space-card admin-section" aria-labelledby="admin-users-title">
       <header class="space-card-head">
         <h2 id="admin-users-title">账号用量</h2>
@@ -40,7 +60,7 @@
       </header>
       <div class="admin-scroll">
         <table>
-          <thead><tr><th>账号</th><th>最近的会话</th><th>会话更新时间</th><th>冷笑话调用</th><th>输入</th><th>输出</th><th>总 Token</th></tr></thead>
+          <thead><tr><th>账号</th><th>最近的会话</th><th>会话更新时间</th><th>冷笑话调用</th><th>输入</th><th>输出</th><th>总 Token</th><th>账号限额</th></tr></thead>
           <tbody id="admin-users"></tbody>
         </table>
       </div>
