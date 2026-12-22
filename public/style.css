@@ -1028,6 +1028,7 @@ bilu-cat, bilu-cat img { display: block; width: 100%; height: 100%; }
 .activity.running .activity-star { color: var(--accent); animation: twinkle 1.35s ease-in-out infinite; }
 .activity.waiting .activity-label { color: var(--accent-ink); }
 .step-label {
+  flex: 1;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -1037,16 +1038,30 @@ bilu-cat, bilu-cat img { display: block; width: 100%; height: 100%; }
   0%, 100% { transform: scale(.78) rotate(-8deg); opacity: .42; }
   50% { transform: scale(1.08) rotate(12deg); opacity: 1; }
 }
-.activity-list { min-width: 0; }
+.activity-list {
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--focus);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tint) 68%, var(--base));
+  color: var(--secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+.activity-list:empty { display: none; }
+.activity:has(.activity-list:not([hidden], :empty)) { margin-bottom: 20px; }
 .activity-header[aria-expanded="false"] ~ .activity-list .step:not(.current-step) { display: none; }
-.step summary { gap: 10px; padding: 5px 7px 5px 1px; width: 100%; border-radius: 6px; color: var(--ink); }
-.step summary:hover, .step.current-step summary, .step[open] summary { background: var(--tint); }
-.step summary > i:first-of-type { font-size: 19px; color: var(--muted); }
-.step-state { display: inline-flex; flex: none; width: 17px; color: var(--accent-ink); }
+.step summary { gap: 8px; padding: 7px 9px; width: 100%; border-radius: 8px; }
+.step summary:hover, .step[open] summary { background: var(--wash); }
+.step.current-step summary { color: var(--accent-ink); }
+.step summary > i:first-of-type { font-size: 16px; color: var(--muted); }
+.step-duration { font-size: 12px; }
+.step-state { display: inline-flex; flex: none; width: 15px; color: var(--accent-ink); }
 .step-state .icon-loader-circle { animation: spin 1.4s linear infinite; }
 .step-state .icon-circle-alert { color: var(--danger); }
 .step[inert] .icon-chevron-right { display: none; }
-.step-content { letter-spacing: normal; }
 .step-content, .approval-detail, .error-details pre {
   font: 13px/1.65 ui-monospace, Menlo, monospace;
   white-space: pre-wrap;
@@ -1057,6 +1072,14 @@ bilu-cat, bilu-cat img { display: block; width: 100%; height: 100%; }
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
+}
+.step-content {
+  margin: 4px 4px 8px;
+  padding: 10px 12px;
+  background: var(--card);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.6;
 }
 .approval-card {
   margin: 12px 0 17px;
@@ -1498,8 +1521,8 @@ dialog h2 { font-size: 18px; font-weight: 630; overflow-wrap: anywhere; }
   .message.assistant { padding-left: 41px; }
   .message-heading > :is(img, bilu-cat) { width: 33px; height: 33px; }
   .activity { font-size: 14px; gap: 6px; letter-spacing: .02em; }
-  .activity-count, .activity-duration, .step-duration { font-size: 13px; }
-  .step summary { gap: 7px; }
+  .activity-count, .activity-duration { font-size: 13px; }
+  .step summary { gap: 6px; padding: 9px 6px; }
   .user-message-card { max-width: 91%; }
   .composer-area { padding: 7px 13px max(14px, env(safe-area-inset-bottom)); }
   .composer { padding: 13px 10px 10px; border-radius: 20px; }
