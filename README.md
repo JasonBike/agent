@@ -59,6 +59,16 @@ Drafts, attachment references and reading positions are held in this browser's l
 
 Generated deliverables can be placed in the assigned per-turn directory under `.data/outputs`. The server copies up to five regular files of at most 20 MB each into the account's uploads when the turn finishes. The original files and the preview copies take disk space. No arbitrary path from a message is served. Preview accepts code blocks and uploads, with a 2 MB limit on text file previews. HTML and Markdown use a sandboxed static preview with scripts and remote assets disabled.
 
+## File library, version review and reports
+
+Run `npm ci` after upgrading, then restart the Node process. **我的空间 → 我的文件** lists personal uploads and generated files, with filename search, type and origin filters, preview, download and reuse. The first upgrade indexes attachment metadata from retained chats once. A file remains in the account library when a conversation is removed. Use the compare icon first on the original, then on the revision.
+
+When a Word .docx is attached, the Web client can follow changes to its server-assigned working copy. The original upload stays available. The server checks the turn output directory every 1.1 seconds while a browser is connected. Only readable saves can appear. A fast edit may go directly to the final comparison. The sidebar animation replays differences between texts. Intermediate revisions are transient. The saved file pair can be reviewed later. Text review covers body paragraphs and text in table cells. It omits formatting, images, headers, footers and empty paragraphs. Document XML is limited to 8 MiB, live snapshots to 2 million characters and text review to 20,000 paragraphs or lines. Other Word formats are download-only.
+
+For code, **跟随修改** displays the latest aggregate Codex patch or successful file-change items when no aggregate is available. Shell writes without patch events cannot be reconstructed automatically. Patch previews are capped at 300,000 characters and 100 entries. Wide screens open the pane automatically when available. On smaller screens use the button. **回放** animates the current comparison in document order. Wheel or touch scrolling stops playback.
+
+Editing or regenerating starts a new text branch before the original question. Regeneration resubmits the question, its attachments and any follow-ups and can consume quota. Markdown export includes messages and attachment names. Per-turn reports use elapsed server time through completion including waits, unique tool calls, and reported tokens. Cached inputs are part of input, reasoning tokens are part of output. Cache hit rate is cached input divided by total input. Missing measurements appear as dashes.
+
 ## Workspace and usage
 
 The top bar shows the remaining percentage and reset time for the account's 5-hour and weekly Codex limits when app-server provides them. It refreshes once per minute. API-key-only sessions may not expose ChatGPT subscription limits.

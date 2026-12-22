@@ -1,3 +1,4 @@
+import { documentXml, stageDocument, turnChanges, watchDocuments } from './documents.js';
 import { branchFrom, checkLimits, collectFiles, dayStart, quoteInput, readQuote, supportsQuoteContext } from './workbench.js';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
@@ -35,6 +36,8 @@ const uploadExtensionPattern = /^\.[a-z0-9]{1,10}$/;
 const staticFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/workspace': ['index.html', 'text/html; charset=utf-8'],
+  '/review.js': ['review.js', 'text/javascript; charset=utf-8'],
+  '/library.js': ['library.js', 'text/javascript; charset=utf-8'],
   '/tools.js': ['tools.js', 'text/javascript; charset=utf-8'],
   '/preview.js': ['preview.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
@@ -52,6 +55,7 @@ const staticFiles = {
   '/bilu-knead-still.webp': ['bilu-knead-still.webp', 'image/webp'],
 };
 const vendorFiles = {
+  '/vendor/diff.min.js': ['diff/dist/diff.min.js', 'text/javascript; charset=utf-8'],
   '/vendor/lucide.css': ['lucide-static/font/lucide.css', 'text/css; charset=utf-8'],
   '/vendor/lucide.woff2': ['lucide-static/font/lucide.woff2', 'font/woff2'],
   '/vendor/katex.min.js': ['katex/dist/katex.min.js', 'text/javascript; charset=utf-8'],
@@ -212,11 +216,14 @@ function finishHistoryTurn(run, status, error) {
   if (!run) return Promise.resolve();
   if (run.saved) return run.saved;
   clearTimeout(run.checkpoint);
+  clearInterval(run.documentTimer);
+  run.reply.durationMs = Math.max(0, Date.now() - run.reply.createdAt);
+  run.reply.changes = turnChanges(run);
   run.saved = (async () => {
     await run.steering?.catch(() => {});
     if (run.outputDirectory) {
       try {
-        run.reply.attachments = await collectFiles(run.outputDirectory, path.join(dataDirectory, 'uploads', run.conversation.ownerId));
+        run.reply.attachments = await collectFiles(run.outputDirectory, path.join(dataDirectory, 'uploads', run.conversation.ownerId), run.originals);
       } catch (error) { console.error('Could not collect generated files:', error.message); }
     }
     if (run.reply.action === 'compact' && status === 'completed') {
@@ -248,6 +255,12 @@ function finishHistoryTurn(run, status, error) {
   return run.saved;
 }
 
+function completion(run) {
+  const { model, durationMs, changes, toolCount, usage, context, attachments, status, action } = run.reply;
+  return { type: 'done', revision: run.conversation.revision, files: attachments, compacted: action === 'compact' && status === 'completed',
+    report: { model, durationMs, changes, toolCount, usage, context, status } };
+}
+
 async function endThreadStream(threadId, status, error, readTitle = false) {
   const run = sessions.get(threadId)?.historyTurn;
   const responses = run?.clients || streams.get(threadId) || [];
@@ -258,7 +271,7 @@ async function endThreadStream(threadId, status, error, readTitle = false) {
     if (readTitle) await publishThreadName(threadId, run);
     for (const response of responses) {
       if (!response.destroyed && !response.writableEnded) {
-        response.end(`data: ${JSON.stringify({ type: 'done', revision: run?.conversation.revision, files: run?.reply.attachments, compacted: run?.reply.action === 'compact' && status === 'completed' })}\n\n`);
+        response.end(`data: ${JSON.stringify(run ? completion(run) : {type:'done'})}\n\n`);
       }
     }
   } catch (failure) {
@@ -318,6 +331,15 @@ function handleAppServerMessage(message) {
   if (message.method === 'serverRequest/resolved') {
     const approval = pendingApprovals.get(String(message.params.requestId));
     if (approval?.params.threadId === threadId) resolveApproval(approval);
+    return;
+  }
+  if (message.method === 'turn/diff/updated') {
+    const session = sessions.get(threadId);
+    const run = session?.historyTurn;
+    if (run && !run.saved && session.turnId === message.params.turnId && typeof message.params.diff === 'string') {
+      run.patch = message.params.diff.slice(0,300001);
+      sendToThread(threadId, { type:'changes', changes:turnChanges(run) });
+    }
     return;
   }
   if (message.method === 'thread/tokenUsage/updated') {
@@ -390,6 +412,10 @@ function handleAppServerMessage(message) {
       recordReplyText(sessions.get(threadId)?.historyTurn, item.id, item.text, false);
     }
     sendToThread(threadId, { type: 'event', event: { type: itemEvents[message.method], item: message.params.item } });
+    const run = sessions.get(threadId)?.historyTurn;
+    if (run && run.patch === undefined && message.method === 'item/completed' && item.type === 'fileChange') {
+      sendToThread(threadId, { type:'changes', changes:turnChanges(run) });
+    }
   }
 }
 
@@ -727,6 +753,8 @@ function reconnectHistoryTurn(response, user, conversationId) {
   openReplyStream(response);
   attachReplyStream(run, response);
   writeStreamEvent(response, { type: 'usage', usage: run.reply.usage, context: run.reply.context });
+  if (run.liveDoc) writeStreamEvent(response, run.liveDoc);
+  writeStreamEvent(response, { type:'changes', changes:turnChanges(run) });
   writeStreamEvent(response, { type: 'reply-snapshot', parts: [...run.parts] });
   const threadId = run.conversation.threadId;
   if (threadId) writeStreamEvent(response, { type: 'session', sessionId: threadId });
@@ -990,11 +1018,16 @@ async function handleJoke(request, response, user) {
 }
 
 async function handleChat(request, response, user) {
-  const { prompt, quote: selection, sessionId, conversationId, revision, action, model: requestedModel, effort: requestedEffort, attachments = [] } = await readJson(request, 16_000_000);
+  const { prompt, quote: selection, sessionId, conversationId, revision, action, model: requestedModel, effort: requestedEffort, attachments: requestedFiles = [] } = await readJson(request, 16_000_000);
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) throw new Error('请输入不超过 12000 字的内容');
   const quote = readQuote(selection);
   if (sessionId && (typeof sessionId !== 'string' || sessionId.length > 100)) throw new Error('无效的会话 ID');
-  if (!Array.isArray(attachments) || attachments.length > 5) throw new Error('每次最多添加 5 个附件');
+  if (!Array.isArray(requestedFiles) || requestedFiles.length > 5) throw new Error('每次最多添加 5 个附件');
+  const attachments = requestedFiles.map(file => {
+    const saved = typeof file?.id === 'string' && historyStore.file(user.id, file.id);
+    if (!saved) throw new Error('附件不存在或不属于当前账号，请重新上传');
+    return saved;
+  });
   if (action && (!conversationId || !sessionId || !['compact', 'summary'].includes(action))) throw new Error('无效的对话或操作');
   if (rejectLimited(response, user.id, conversationId === undefined)) return;
   const run = conversationId === undefined ? null : beginHistoryTurn(user, conversationId, revision, sessionId, prompt, attachments, quote);
@@ -1078,7 +1111,11 @@ async function handleChat(request, response, user) {
       const filePath = path.join(dataDirectory, 'uploads', user.id, filename);
       const contents = await readFile(filePath);
       const image = /^image\/(png|jpeg|gif|webp)$/.test(attachment.mime || '');
-      if (image) {
+      if (run?.outputDirectory && attachment.extension === '.docx') {
+        const working = await stageDocument(run, attachment, contents);
+        input.push({ type:'text', text:'Word 附件“' + attachment.name + '”的本轮工作副本：' + working +
+          '。若需要修改，直接在此副本上保存，网页将对比原件并收集修改结果，无需再生成第二份。' });
+      } else if (image) {
         input.push({ type: 'localImage', path: filePath });
       } else if (/\.(txt|md|markdown|json|csv|tsv|yaml|yml|xml|html|css|js|jsx|ts|tsx|py|go|java|sql|log|toml|sh|rs|swift)$/i.test(attachment.extension)) {
         input.push({ type: 'text', text: `\n\n[附件：${String(attachment.name || filename).slice(0, 180)}]\n${contents.toString('utf8').slice(0, 200000)}` });
@@ -1087,6 +1124,7 @@ async function handleChat(request, response, user) {
       }
     }
     if (!run && response.destroyed) return;
+    if (run?.outputDirectory) run.documentTimer = watchDocuments(run, payload => sendToThread(threadId, payload));
     if (action === 'compact') await rpc('thread/compact/start', { threadId });
     else await rpc('turn/start', { threadId, ...requestInput, model: selectedModel.model || selectedModel.id, effort: selectedEffort });
     await finished;
@@ -1100,7 +1138,7 @@ async function handleChat(request, response, user) {
       for (const client of run.clients) writeStreamEvent(client, { type: 'error', message: error.message });
       try {
         await finishHistoryTurn(run, 'error', error);
-        for (const client of run.clients) writeStreamEvent(client, { type: 'done', revision: run.conversation.revision });
+        for (const client of run.clients) writeStreamEvent(client, completion(run));
       } finally {
         for (const client of run.clients) if (!client.destroyed && !client.writableEnded) client.end();
       }
@@ -1315,11 +1353,13 @@ async function handleUpload(request, response, user) {
   const filePath = path.join(userDirectory, `${id}${extension}`);
   await mkdir(userDirectory, { recursive: true, mode: 0o700 });
   await writeFile(filePath, Buffer.concat(chunks), { mode: 0o600 });
+  const file = { id, name: originalName, extension, mime: String(request.headers['x-file-type'] || '').slice(0, 100), size };
+  await historyWriter.enqueue(() => historyStore.registerUpload(user.id, file));
   response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-  response.end(JSON.stringify({ id, name: originalName, extension, mime: String(request.headers['x-file-type'] || '').slice(0, 100), size }));
+  response.end(JSON.stringify(file));
 }
 
-async function serveUpload(response, user, file, preview) {
+async function serveUpload(response, user, file, preview, word) {
   const extension = path.extname(file);
   const id = path.basename(file, extension);
   const inlineType = preview ? previewTypes[extension] : undefined;
@@ -1338,6 +1378,15 @@ async function serveUpload(response, user, file, preview) {
     if (!stat.isFile()) {
       response.writeHead(404).end();
       return;
+    }
+    if (word) {
+      if (extension !== '.docx' || stat.size > 20 * 1024 * 1024) return response.writeHead(400).end();
+      try {
+        const xml = await documentXml(await handle.readFile());
+        return response.writeHead(200, { 'Content-Type':'application/json', 'Cache-Control':'private, no-store' }).end(JSON.stringify({ xml }));
+      } catch {
+        return response.writeHead(422).end();
+      }
     }
     response.writeHead(200, {
       'Content-Type': inlineType || 'application/octet-stream',
@@ -1414,6 +1463,15 @@ async function main() {
         await historyWriter.enqueue(() => historyStore.setLimits(owner, concurrency, daily));
         return response.writeHead(204).end();
       }
+      if (request.method === 'GET' && url.pathname === '/api/files') {
+        const q = url.searchParams;
+        const offset = Number(q.get('offset'));
+        if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('无效页码');
+        const rows = historyStore.files(user.id, { query:(q.get('q') || '').slice(0,120),
+          type:q.get('type') || '', origin:q.get('origin') || '', offset, limit:31 });
+        return response.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'private, no-store'})
+          .end(JSON.stringify({files:rows.slice(0,30), next:rows.length>30 ? offset+30 : null}));
+      }
       if (url.pathname === '/api/bookmarks' && ['GET','POST'].includes(request.method)) {
         if (request.method === 'POST') {
           const { id, position, enabled } = await readJson(request);
@@ -1423,10 +1481,12 @@ async function main() {
           .end(JSON.stringify(historyStore.bookmarks(user.id)));
       }
       if (url.pathname === '/api/branch' && request.method === 'POST') {
-        const { id, position, summary } = await readJson(request);
+        const { id, position, summary, rewrite } = await readJson(request);
         const branch = await historyWriter.enqueue(() => {
           const source = historyStore.get(user.id, id);
+          if (rewrite && (source?.messages[position]?.role !== 'user' || summary)) throw new Error('请选择要编辑的问题');
           const result = branchFrom(source, position, summary === true);
+          if (rewrite) result.messages.pop();
           historyStore.save([result]);
           return result;
         });
@@ -1510,7 +1570,7 @@ async function main() {
       else if (request.method === 'POST' && url.pathname === '/api/codex/stop') await stopTurn(request, response, user);
       else if (request.method === 'POST' && url.pathname === '/api/approval') await handleApproval(request, response, user);
       else if (request.method === 'POST' && url.pathname === '/api/uploads') await handleUpload(request, response, user);
-      else if (request.method === 'GET' && url.pathname.startsWith('/api/uploads/')) await serveUpload(response, user, url.pathname.slice('/api/uploads/'.length), url.searchParams.get('preview') === '1');
+      else if (request.method === 'GET' && url.pathname.startsWith('/api/uploads/')) await serveUpload(response, user, url.pathname.slice('/api/uploads/'.length), url.searchParams.get('preview') === '1', url.searchParams.get('word') === '1');
       else if (request.method === 'PATCH' && url.pathname.startsWith('/api/conversations/')) {
         await saveReplyDetails(request, response, user, decodeURIComponent(url.pathname.slice('/api/conversations/'.length)));
       }

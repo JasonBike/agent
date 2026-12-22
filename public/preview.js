@@ -9,6 +9,9 @@ export function closePreview() {
   current = null;
   if (download.href.startsWith('blob:')) URL.revokeObjectURL(download.href);
   download.removeAttribute('href');
+  download.hidden = false;
+  panel.querySelector('#review-tools').replaceChildren();
+  content.onwheel = content.ontouchstart = null;
   content.replaceChildren();
   panel.hidden = true;
   panel.classList.remove('expanded');
@@ -56,6 +59,17 @@ function documentFrame(html) {
   content.append(frame);
 }
 
+export function reviewPanel(title, url, name) {
+  closePreview();
+  const request = current = new AbortController();
+  panel.hidden = false;
+  mode.hidden = true;
+  panel.querySelector('strong').textContent = title;
+  download.hidden = !url;
+  if (url) { download.href = url; download.download = name; }
+  return { content, tools: panel.querySelector('#review-tools'), signal: request.signal };
+}
+
 export async function preview(name, url, source) {
   closePreview();
   const request = current = new AbortController();
@@ -65,6 +79,17 @@ export async function preview(name, url, source) {
   download.href = url || URL.createObjectURL(new Blob([source], { type: 'application/octet-stream' }));
   download.download = name;
   mode.hidden = true;
+  if (ext === 'docx' && url) {
+    content.textContent = '正在读取 Word 正文…';
+    try {
+      const { wordParagraphs, renderDocument } = await import('./review.js');
+      const paragraphs = await wordParagraphs(url, request.signal);
+      if (!request.signal.aborted) renderDocument(content, paragraphs);
+    } catch (error) {
+      if (!request.signal.aborted) content.textContent = error.message;
+    }
+    return;
+  }
   if (/^(png|jpe?g|gif|webp)$/.test(ext) && url) {
     const image = new Image();
     image.alt = name;

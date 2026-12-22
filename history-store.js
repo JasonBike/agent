@@ -118,6 +118,40 @@ export async function openHistoryStore(dataDirectory) {
   // keep the Node event loop blocked for the entire SQLite wait.
   db.exec('PRAGMA busy_timeout = 100');
 
+  // Index retained attachments once. Reading the library never loads transcripts.
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_files'").get()) {
+    transaction(() => db.exec(`
+      CREATE TABLE library_files (
+        owner TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, extension TEXT NOT NULL,
+        mime TEXT NOT NULL, size INTEGER NOT NULL, origin TEXT NOT NULL, created INTEGER NOT NULL,
+        PRIMARY KEY (owner, id)
+      );
+      CREATE INDEX library_recent ON library_files(owner, created DESC, id DESC);
+      INSERT OR IGNORE INTO library_files
+        SELECT c.owner, a.value->>'id', a.value->>'name', lower(a.value->>'extension'),
+          coalesce(a.value->>'mime',''), coalesce(a.value->>'size',0),
+          CASE WHEN m.value->>'role'='assistant' THEN 'generated' ELSE 'upload' END,
+          coalesce(m.value->>'createdAt',c.created)
+        FROM conversations c, json_each(c.messages) m, json_each(m.value,'$.attachments') a
+        WHERE json_array_length(c.stats,'$.attachments')>0 AND NOT coalesce(m.value->>'inherited',0)
+        ORDER BY 8 ASC;
+    `));
+  }
+  const rememberFile = db.prepare('INSERT OR IGNORE INTO library_files VALUES (?,?,?,?,?,?,?,?)');
+  const fileById = db.prepare('SELECT id,name,extension,mime,size FROM library_files WHERE owner=? AND id=?');
+  const filesPage = db.prepare(`SELECT id,name,extension,mime,size,origin,created FROM library_files
+    WHERE owner=? AND instr(lower(name),lower(?))>0 AND (?='' OR origin=?)
+    AND (?='' OR CASE
+      WHEN extension IN ('.png','.jpg','.jpeg','.gif','.webp') THEN 'image'
+      WHEN extension IN ('.csv','.tsv','.xls','.xlsx') THEN 'sheet'
+      WHEN extension IN ('.md','.markdown','.docx','.doc','.pdf','.txt','.rtf','.odt') THEN 'document'
+      WHEN extension IN ('.html','.htm','.css','.js','.jsx','.ts','.tsx','.json','.py','.go','.java','.sql','.sh','.rs','.c','.cpp','.vue','.diff','.patch','.yaml','.yml','.xml','.swift','.kt','.php','.rb') THEN 'code'
+      ELSE 'other' END=?)
+    ORDER BY created DESC,id DESC LIMIT ? OFFSET ?`);
+  function indexFile(owner, file, origin, created) {
+    rememberFile.run(owner, file.id, file.name, file.extension, file.mime || '', file.size || 0, origin, created);
+  }
+
   const metadata = `COALESCE(p.title, c.title) AS title, p.title IS NOT NULL AS customTitle,
     COALESCE(p.pinned, 0) AS pinned, COALESCE(p.archived, 0) AS archived, COALESCE(p.locked, 0) AS locked,
     h.token AS shareToken`;
@@ -226,7 +260,13 @@ export async function openHistoryStore(dataDirectory) {
       update.run(...values, rowId);
       if (indexText) searchDelete.run(rowId);
     } else rowId = insert.run(owner, id, ...values).lastInsertRowid;
-    if (indexText) indexConversation(rowId, owner, previous?.customTitle || title, messages);
+    if (indexText) {
+      indexConversation(rowId, owner, previous?.customTitle || title, messages);
+      for (const message of messages) {
+        if (message.inherited || message.role !== 'assistant') continue;
+        for (const file of message.attachments || []) indexFile(owner, file, 'generated', message.createdAt || updatedAt);
+      }
+    }
   }
 
   function indexConversation(rowId, owner, title, messages) {
@@ -298,6 +338,11 @@ export async function openHistoryStore(dataDirectory) {
   }
 
   return {
+    registerUpload(owner, file) { indexFile(owner, file, 'upload', Date.now()); },
+    file(owner, id) { return fileById.get(owner, id); },
+    files(owner, { query = '', origin = '', type = '', offset = 0, limit = 30 } = {}) {
+      return filesPage.all(owner, query, origin, origin, type, type, limit, offset);
+    },
     bookmarks(owner) { return bookmarks.all(owner); },
     bookmark(owner, id, position, enabled) {
       const row = find.get(owner, id);

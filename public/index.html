@@ -95,6 +95,7 @@
       <div class="top-left">
         <button class="tool-button" id="open-sidebar" aria-label="打开侧栏" title="打开侧栏" aria-controls="sidebar"><i class="icon-panel-left-open" aria-hidden="true"></i></button>
         <span id="chat-title">新对话</span>
+        <button type="button" id="export-chat" class="tool-button" aria-label="导出对话 Markdown" title="导出对话 Markdown" hidden><i class="icon-file-down"></i></button>
         <button type="button" class="index-trigger" id="index-trigger" aria-label="问题索引" title="问题索引" aria-expanded="false" aria-controls="question-panel" hidden>
           <i class="icon-list-ordered" aria-hidden="true"></i><span>问题索引</span>
         </button>
@@ -255,6 +256,22 @@
             <button class="space-back" id="close-workspace" type="button"><i class="icon-arrow-left" aria-hidden="true"></i>返回对话</button>
           </div>
         </header>
+        <details class="space-card archive-directory" id="library">
+          <summary><i class="icon-folder-open"></i>我的文件<i class="icon-chevron-down"></i></summary>
+          <div class="library-content">
+            <div class="library-head">
+              <input class="history-search" id="file-query" type="search" placeholder="搜索文件名" aria-label="搜索文件名">
+              <select id="file-origin" aria-label="文件来源"><option value="">全部来源</option><option value="upload">我的上传</option><option value="generated">比鲁生成</option></select>
+              <select id="file-type" aria-label="文件类型"><option value="">全部类型</option><option value="document">文档</option><option value="image">图片</option><option value="sheet">表格</option><option value="code">代码</option><option value="other">其他</option></select>
+              <button class="space-back" id="upload-library"><i class="icon-upload"></i>上传</button>
+              <input id="library-input" type="file" multiple hidden>
+            </div>
+            <p id="file-compare" hidden></p>
+            <div id="library-list"></div>
+            <p id="library-notice" role="status"></p>
+            <button id="library-more" class="history-more" hidden>加载更多</button>
+          </div>
+        </details>
         <details class="space-card archive-directory" id="favorites">
           <summary><i class="icon-bookmark"></i>收藏的回答<i class="icon-chevron-down"></i></summary>
           <div id="favorite-list"></div>
@@ -337,7 +354,7 @@
       <a class="tool-button" aria-label="下载" title="下载"><i class="icon-download"></i></a>
       <button class="tool-button" id="expand-preview" title="展开" aria-label="展开"><i class="icon-maximize-2"></i></button>
       <button class="tool-button" id="close-preview" aria-label="关闭预览"><i class="icon-x"></i></button>
-    </header><div id="preview-body"></div>
+    </header><div id="review-tools"></div><div id="preview-body"></div>
   </aside>
   <button type="button" id="ask-selection" hidden>引用追问</button>
   <div id="cat-note" role="status" hidden>
@@ -425,6 +442,7 @@
     <footer class="message-footer"><span class="message-meta"></span></footer>
   </article>
 </template>
+<script src="/vendor/diff.min.js"></script>
 <script src="/vendor/katex.min.js"></script>
 <script src="/vendor/texmath.js"></script>
 <script src="/vendor/markdown-it.umd.min.js"></script>

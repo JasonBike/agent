@@ -8,10 +8,12 @@
     "start": "node server.js"
   },
   "dependencies": {
+    "diff": "^9.0.0",
     "highlight.js": "^11.12.0",
     "katex": "^0.19.1",
     "lucide-static": "0.468.0",
     "markdown-it": "^15.0.3",
-    "markdown-it-texmath": "^1.0.0"
+    "markdown-it-texmath": "^1.0.0",
+    "yauzl": "^3.4.0"
   }
 }

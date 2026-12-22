@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { constants } from 'node:fs';
 import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 export function dayStart() {
@@ -75,7 +75,7 @@ export function branchFrom(source, position, summary) {
 
 // Only collect direct, regular files in a server-assigned turn directory.
 // Never resolve a path from Markdown, tool output, or a browser parameter.
-export async function collectFiles(directory, destination) {
+export async function collectFiles(directory, destination, originals = new Map()) {
   const files = [];
   if (await realpath(directory) !== directory) return files;
   const entries = await readdir(directory, { withFileTypes: true });
@@ -87,7 +87,7 @@ export async function collectFiles(directory, destination) {
   for (const entry of entries) {
     if (files.length >= 5) break;
     const extension = path.extname(entry.name).toLowerCase();
-    if (!entry.isFile() || !/^\.[a-z0-9]{1,10}$/.test(extension)) continue;
+    if (!entry.isFile() || entry.name.startsWith('~$') || !/^\.[a-z0-9]{1,10}$/.test(extension)) continue;
     const handle = await open(path.join(directory, entry.name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
     if (!handle) continue;
     try {
@@ -96,10 +96,18 @@ export async function collectFiles(directory, destination) {
       const data = Buffer.alloc(size);
       const { bytesRead } = await handle.read(data, 0, size, 0);
       if (bytesRead !== size) continue;
+      const original = originals.get(entry.name);
+      if (original && original.hash === createHash('sha256').update(data).digest('hex')) {
+        await rm(path.join(directory, entry.name));
+        continue;
+      }
       const id = randomUUID();
       await writeFile(path.join(destination, id + extension), data, { flag: 'wx', mode: 0o600 });
-      files.push({ id, name: entry.name, extension, size });
+      const name = original ? original.file.name.replace(/\.docx$/i, '（修订）.docx') : entry.name;
+      const sourceId = extension === '.docx' ? original?.file.id || (originals.size === 1 ? [...originals.values()][0].file.id : undefined) : undefined;
+      files.push({ id, name, extension, size, sourceId });
     } finally { await handle.close(); }
   }
+  await rmdir(directory).catch(() => {});
   return files;
 }
