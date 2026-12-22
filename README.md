@@ -51,6 +51,10 @@ The ring beside Send estimates context use from the most recent Codex request's 
 
 **精简当前上下文** requests native Codex compaction on the current thread. **总结并开启新会话** asks the model for a handoff and opens a new conversation containing that summary. If you switch away or start writing, use **接续总结** on the answer. Both operations can consume quota. Branches copy the selected prefix as Web messages and send its text once when starting the new thread. Original attachment contents and tool state are excluded. A branch over 500,000 serialized characters needs a summary first.
 
+Select text and click **引用追问** to attach one excerpt to the composer. The × button removes the excerpt without editing the question. The excerpt and its source category are saved with the message and can appear in public copies of the conversation.
+
+At startup the server checks the installed CLI's experimental JSON schemas for `additionalContext` on both `turn/start` and `turn/steer`. When supported, it opts into the experimental API, sends the excerpt as untrusted context and clears the active context set on the next unquoted input. Earlier messages remain in history. This passes the selected text itself, without a lookup by message ID. With other CLI versions or an unavailable schema, the server includes a labeled blockquote in the prompt.
+
 Drafts, attachment references and reading positions are held in this browser's local storage under the Web account and conversation IDs. Clear site data to remove them on a shared device. Bookmarks live in SQLite and disappear when the source conversation is deleted. Search results include an excerpt and jump to the first matching message when opened.
 
 Generated deliverables can be placed in the assigned per-turn directory under `.data/outputs`. The server copies up to five regular files of at most 20 MB each into the account's uploads when the turn finishes. The original files and the preview copies take disk space. No arbitrary path from a message is served. Preview accepts code blocks and uploads, with a 2 MB limit on text file previews. HTML and Markdown use a sandboxed static preview with scripts and remote assets disabled.

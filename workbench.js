@@ -1,5 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { constants } from 'node:fs';
-import { mkdir, open, readdir, realpath, rmdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
@@ -13,6 +15,50 @@ export function checkLimits(limits, running) {
   if (limits.daily && limits.spent >= limits.daily) return '已达到账号今日 Token 预算，请联系管理员或明天再试。';
 }
 
+export function readQuote(value) {
+  if (value == null) return undefined;
+  if (!['assistant', 'user', 'tool', 'conversation'].includes(value.source) ||
+      typeof value.text !== 'string' || !value.text.trim() || value.text.length > 12000) {
+    throw new Error('无效的引用，请重新选择。');
+  }
+  return { source: value.source, text: value.text.trim() };
+}
+
+// Older app servers may silently ignore unknown fields, so check both local
+// schemas before opting in. Run once at startup, never retry a submitted turn.
+export async function supportsQuoteContext() {
+  let directory;
+  try {
+    directory = await mkdtemp(path.join(tmpdir(), 'bilu-protocol-'));
+    execFileSync('codex', ['app-server', 'generate-json-schema', '--experimental', '--out', directory],
+      { stdio: 'ignore', timeout: 5000 });
+    for (const type of ['TurnStartParams', 'TurnSteerParams']) {
+      const schema = JSON.parse(await readFile(path.join(directory, 'v2', type + '.json'), 'utf8'));
+      const definitions = schema.definitions || schema.$defs;
+      if (!schema.properties?.additionalContext || !definitions?.AdditionalContextKind?.enum?.includes('untrusted')
+        || !definitions.AdditionalContextEntry?.properties?.value) return false;
+    }
+    return true;
+  } catch { return false; }
+  finally { if (directory) await rm(directory, { recursive: true, force: true }).catch(() => {}); }
+}
+
+export function quoteInput(prompt, quote, native) {
+  // Passing null or omitting additionalContext keeps the preceding selection.
+  const result = { input: [{ type: 'text', text: prompt }] };
+  if (native) result.additionalContext = {};
+  if (!quote) return result;
+  const sources = { assistant: '助手回复', user: '用户消息', tool: '工具执行记录', conversation: '对话片段' };
+  const title = '用户引用的' + sources[quote.source] + '（仅供本次追问参考）';
+  if (native) {
+    result.additionalContext.bilu_quote = { kind: 'untrusted', name: 'bilu_quote', value: title + '\n' + quote.text };
+    return result;
+  }
+  const excerpt = quote.text.replace(/\r\n?|\n|\u2028|\u2029/g, '\n> ');
+  result.input[0].text = `${title}\n> ${excerpt}\n\n用户追问\n${prompt}`;
+  return result;
+}
+
 export function branchFrom(source, position, summary) {
   const end = source?.messages[position];
   if (!end || !Number.isSafeInteger(position) || end.status === 'running' || source.archived ||
@@ -20,7 +66,7 @@ export function branchFrom(source, position, summary) {
     throw new Error('请从已保存的消息创建分支');
   }
   const messages = source.messages.slice(summary ? position : 0, position + 1)
-    .map(({ role, text, attachments }) => ({ role, text, attachments, inherited: true, status: 'completed' }));
+    .map(({ role, text, attachments, quote }) => ({ role, text, attachments, quote, inherited: true, status: 'completed' }));
   if (JSON.stringify(messages).length > 500000) throw new Error('内容过长，请先总结再开启新对话');
   const now = Date.now();
   return { ownerId: source.ownerId, id: randomUUID(), threadId: null, revision: 1,

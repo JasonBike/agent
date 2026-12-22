@@ -230,7 +230,7 @@ export async function openHistoryStore(dataDirectory) {
   }
 
   function indexConversation(rowId, owner, title, messages) {
-    const text = [title, ...messages.flatMap(message => [message.text, ...(message.attachments || []).map(file => file.name)])]
+    const text = [title, ...messages.flatMap(message => [message.text, ...(message.quote ? [message.quote.text] : []), ...(message.attachments || []).map(file => file.name)])]
       .join('\n').toLowerCase();
     searchInsert.run(rowId, owner, text);
   }
@@ -366,7 +366,7 @@ export async function openHistoryStore(dataDirectory) {
         if (change.archived !== undefined) clearArchive.run(owner, id);
         if (change.shareToken && !row.shareToken) {
           const messages = JSON.parse(row.messages).filter(message => message.text)
-            .map(({ role, text }) => ({ role, text }));
+            .map(({ role, text, quote }) => ({ role, text: quote ? '> ' + quote.text.replaceAll('\n', '\n> ') + '\n\n' + text : text }));
           createShare.run(row.row_id, change.shareToken, JSON.stringify({ title: row.title, messages }));
         } else if (change.revokeShare) removeShare.run(row.row_id);
         return { conversation: summaryOf(find.get(owner, id)) };

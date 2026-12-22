@@ -176,6 +176,13 @@
           有新内容 <i class="icon-arrow-down" aria-hidden="true"></i>
         </button>
         <form class="composer" id="form">
+          <div class="quote-card" id="draft-quote" hidden>
+            <div class="quote-body" aria-live="polite">
+              <strong><i class="icon-quote" aria-hidden="true"></i><span class="quote-source"></span></strong>
+              <div class="quote-text" tabindex="0"></div>
+            </div>
+            <button type="button" class="tool-button" id="remove-quote" aria-label="移除引用" title="移除引用"><i class="icon-x" aria-hidden="true"></i></button>
+          </div>
           <div class="attachment-row" id="attachment-row" hidden></div>
           <textarea id="input" rows="3" placeholder="输入消息，或拖入文件和图片…" maxlength="12000" aria-label="输入消息"></textarea>
           <div class="composer-bottom">

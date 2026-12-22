@@ -4,7 +4,24 @@ import { mkdtemp, mkdir, symlink, writeFile, rm, realpath } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { openHistoryStore } from '../history-store.js';
-import { branchFrom, collectFiles, checkLimits } from '../workbench.js';
+import { branchFrom, collectFiles, checkLimits, readQuote, quoteInput } from '../workbench.js';
+
+test('quoted excerpts stay separate from the question, including line breaks', () => {
+  const quote = readQuote({ source: 'assistant', text: '第一行\r\n第二行\n第三行' });
+  const native = quoteInput('具体怎么计算？', quote, true);
+  assert.deepEqual(native.input, [{type: 'text', text: '具体怎么计算？'}]);
+  assert.equal(native.additionalContext.bilu_quote.kind, 'untrusted');
+  assert.ok(native.additionalContext.bilu_quote.value.endsWith(quote.text));
+  assert.deepEqual(quoteInput('下一轮', null, true).additionalContext, {});
+  const fallback = quoteInput('具体怎么计算？', quote, false);
+  assert.equal('additionalContext' in fallback, false);
+  const prompt = fallback.input[0].text;
+  assert.match(prompt, /助手回复/);
+  assert.ok(prompt.endsWith('> 第一行\n> 第二行\n> 第三行\n\n用户追问\n具体怎么计算？'));
+  assert.equal(quoteInput('原文', readQuote(null), false).input[0].text, '原文');
+  assert.throws(() => readQuote({source:'system',text:'test'}));
+  assert.throws(() => readQuote({source:'user',text:'x'.repeat(12001)}));
+});
 
 async function temp(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'bilu-workbench-'));

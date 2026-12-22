@@ -121,7 +121,7 @@ function maybeInvite() {
   if (invited || !bubble.hidden || !welcome.offsetWidth || document.hidden) return;
   const occupied = document.querySelector(
     'dialog[open], .approval-card, #usage-details[open], #model-popover:not([hidden]), #question-panel:not([inert]), ' +
-    '.sidebar.open, #stop:not(.hidden), #attachment-row:not([hidden]), #new-content:not([hidden]), ' +
+    '.sidebar.open, #stop:not(.hidden), #attachment-row:not([hidden]), #draft-quote:not([hidden]), #new-content:not([hidden]), ' +
     '#chat-view:not([hidden]) .activity-header[aria-expanded="true"]'
   );
   if (shortScreen.matches || input.value || occupied) {

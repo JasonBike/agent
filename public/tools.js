@@ -67,6 +67,7 @@ export function locate(container, position, query) {
   const rows = Array.from(container.querySelectorAll(container.id === 'messages' ? '.message' : 'article'));
   const needle = query?.toLowerCase();
   const row = rows[position] || (needle && rows.find(row => (row.querySelector('.answer,.user-bubble')?.textContent || '').toLowerCase().includes(needle)
+    || row.querySelector('.quote-text')?.textContent.toLowerCase().includes(needle)
     || [...row.querySelectorAll('.user-attachment')].some(file => file.textContent.toLowerCase().includes(needle))));
   if (!row) return null;
   row.classList.remove('found');
@@ -74,7 +75,7 @@ export function locate(container, position, query) {
   return row;
 }
 
-export function installSelection() {
+export function installSelection(onQuote) {
   const button = $('#ask-selection');
   const input = $('#input');
   let quote;
@@ -83,9 +84,15 @@ export function installSelection() {
     button.hidden = true;
     if (!selection.rangeCount || selection.isCollapsed || !$('#messages').contains(selection.anchorNode)
       || !$('#messages').contains(selection.focusNode)) return;
-    quote = selection.toString().trim();
-    if (!quote) return;
-    const box = selection.getRangeAt(0).getBoundingClientRect();
+    const text = selection.toString().trim();
+    if (!text) return;
+    const range = selection.getRangeAt(0);
+    const node = range.commonAncestorContainer;
+    const origin = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const source = origin.closest('.activity') ? 'tool' : origin.closest('.answer') ? 'assistant'
+      : origin.closest('.user-bubble') ? 'user' : 'conversation';
+    quote = { text, source };
+    const box = range.getBoundingClientRect();
     button.style.left = Math.max(6, Math.min(innerWidth - 100, box.left + box.width / 2 - 44)) + 'px';
     button.style.top = Math.max(6, box.top - 40) + 'px';
     button.hidden = false;
@@ -93,17 +100,15 @@ export function installSelection() {
   $('#chat-scroll').addEventListener('scroll', () => { button.hidden = true; }, { passive: true });
   button.onmousedown = event => event.preventDefault();
   button.onclick = () => {
-    const citation = '> ' + quote.replaceAll('\n', '\n> ') + '\n\n';
-    if (citation.length + input.value.length > input.maxLength) {
-      button.textContent = '选段过长';
+    if (quote.text.length > input.maxLength) {
+      button.textContent = '引用最多 12000 字';
       setTimeout(() => { button.textContent = '引用追问'; }, 1600);
       return;
     }
     button.hidden = true;
     getSelection().removeAllRanges();
-    input.setRangeText(citation, 0, 0, 'end');
-    input.focus();
-    input.dispatchEvent(new Event('input'));
+    onQuote(quote);
+    input.focus({ preventScroll: true });
   };
 }
 

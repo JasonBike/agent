@@ -49,7 +49,37 @@ let archiveNextOffset = null;
 const drafts = new Map();
 let favorites = [];
 const unread = new Map();
-installSelection();
+let draftQuote = null;
+const quoteCard = $('#draft-quote');
+function fillQuote(card, quote) {
+  const labels = { assistant: '比鲁的回复', user: '我的消息', tool: '执行记录', conversation: '对话片段' };
+  $('.quote-source', card).textContent = quote ? labels[quote.source] : '';
+  const content = $('.quote-text', card);
+  content.textContent = quote?.text || '';
+  content.scrollTop = 0;
+}
+function setDraftQuote(quote) {
+  draftQuote = quote || null;
+  quoteCard.hidden = !draftQuote;
+  fillQuote(quoteCard, draftQuote);
+}
+function sentQuote(quote) {
+  const card = document.createElement('div');
+  card.className = 'quote-card';
+  card.append($('.quote-body', quoteCard).cloneNode(true));
+  card.firstChild.removeAttribute('aria-live');
+  fillQuote(card, quote);
+  return card;
+}
+installSelection(quote => {
+  setDraftQuote(quote);
+  saveDraft();
+});
+$('#remove-quote').onclick = () => {
+  setDraftQuote(null);
+  saveDraft();
+  input.focus({ preventScroll: true });
+};
 installBreakReminder();
 let usageUpdatedAt = null;
 let selectedAttachments = [];
@@ -417,7 +447,7 @@ async function loadConversationHistory() {
   }
   await loadHistoryPage();
   if (!workspaceView.hidden || !currentUser || activeReply) return;
-  if (!activeConversationId && (input.value || selectedAttachments.length)) return;
+  if (!activeConversationId && (input.value || draftQuote || selectedAttachments.length)) return;
   const id = activeConversationId ?? conversations[0]?.id;
   if (id) await openConversation(id, { focus: false });
 }
@@ -763,7 +793,9 @@ function showArchivedTranscript(conversation) {
     content.className = 'answer';
     if (message.role === 'user') content.textContent = message.text;
     else renderMarkdown(content, message.text);
-    article.append(byline, content);
+    article.append(byline);
+    if (message.quote) article.append(sentQuote(message.quote));
+    article.append(content);
     const attachments = message.attachments || [];
     if (attachments.length) {
       const files = document.createElement('div');
@@ -938,7 +970,7 @@ function renderTranscript(conversation, preservePosition = false, running = fals
   let liveView;
   for (const [position, message] of conversation.messages.entries()) {
     if (message.role === 'user') {
-      userMessage(message.text, false, message.attachments || []);
+      userMessage(message.text, false, message.attachments || [], null, message.quote);
       continue;
     }
     const live = running && message === conversation.messages.at(-1);
@@ -1417,6 +1449,7 @@ $('#logout').addEventListener('click', async () => {
   workspaceRequest?.abort();
   workspaceStats = null;
   drafts.clear();
+  setDraftQuote(null);
   input.value = '';
   input.style.height = 'auto';
   $('#history-search').value = '';
@@ -1537,11 +1570,12 @@ function updateControls() {
   if (selected) updateHistoryStatus(selected);
   $('#stop').disabled = !runningTurn || Boolean(activeReply.stopping);
 }
-function userMessage(text, persist = true, attachments = [], liveReply = null) {
+function userMessage(text, persist = true, attachments = [], liveReply = null, quote = null) {
   const row = document.createElement('article');
   row.className = 'message user';
   const card = document.createElement('div'); card.className = 'user-message-card';
   const bubble = document.createElement('div'); bubble.className = 'user-bubble'; bubble.textContent = text;
+  if (quote) card.append(sentQuote(quote));
   card.append(bubble);
   if (attachments.length) {
     const list = document.createElement('div'); list.className = 'user-attachment-list';
@@ -1568,7 +1602,7 @@ function userMessage(text, persist = true, attachments = [], liveReply = null) {
   } else messages.append(row);
   questions.add(row, text, attachments);
   if (persist && activeConversation) {
-    activeConversation.messages.push({ role: 'user', text, attachments });
+    activeConversation.messages.push({ role: 'user', text, attachments, quote });
   }
   return row;
 }
@@ -1940,13 +1974,13 @@ function showApproval(view, approval) {
   buttons[0].onclick = () => decide(approvedDecision);
   buttons[1].onclick = () => decide(rejectedDecision);
 }
-async function runCodex(view, prompt, attachments) {
+async function runCodex(view, prompt, attachments, quote) {
   setActivity(view, '正在准备');
   return fetch('/api/codex', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      prompt, action: view.record.action,
+      prompt, quote, action: view.record.action,
       sessionId: view.conversation.threadId,
       conversationId: view.conversation.id,
       revision: view.conversation.revision || 0,
@@ -1989,7 +2023,7 @@ async function readCodexStream(view, response) {
         const message = payload.message;
         if (message && !view.conversation.messages.some(item => item.steerId === message.steerId)) {
           view.conversation.messages.splice(view.conversation.messages.indexOf(view.record), 0, message);
-          const question = userMessage(message.text, false, [], view.row);
+          const question = userMessage(message.text, false, [], view.row, message.quote);
           if (followingLatest || pendingSteers.has(view.conversation.id)) showSentQuestion(question);
           else signalNewContent();
         }
@@ -2098,10 +2132,17 @@ async function reconnectReply(view) {
 }
 
 async function send(text, action) {
+  if (draftQuote && !text.trim() && !selectedAttachments.length) {
+    showHistoryAction('请写下想追问的问题。');
+    input.focus();
+    return;
+  }
   if (activeReply) return steerCurrentTurn(text);
   text = text.trim();
   if (!text && selectedAttachments.length) text = '请查看附件并帮助我处理。';
   if (!text || pendingSteers.has(activeConversationId) || navigationBlocked() || !currentUser) return;
+  const quote = draftQuote;
+  setDraftQuote(null);
   const attachments = selectedAttachments.slice();
   selectedAttachments = []; renderAttachmentList();
   forgetDraft(activeConversationId);
@@ -2119,20 +2160,21 @@ async function send(text, action) {
   rememberSelection();
   $('#chat-title').textContent = activeConversation.title;
   closeModelPicker();
-  const question = userMessage(text, true, attachments);
+  const question = userMessage(text, true, attachments, null, quote);
   const record = { role: 'assistant', action, text: '', activity: '正在准备', steps: [], meta: '', status: 'running', attachments: [] };
   activeConversation.messages.push(record); renderHistory();
   const view = assistantMessage(record);
   input.focus({ preventScroll: true });
   showSentQuestion(question);
   view.submitting = true;
-  await followReply(view, () => runCodex(view, text, attachments));
+  await followReply(view, () => runCodex(view, text, attachments, quote));
 }
 
 async function steerCurrentTurn(text) {
   const view = activeReply;
   const { turn, conversation: { id } } = view;
   const prompt = text.trim();
+  const quote = draftQuote;
   if (!turn || !prompt || pendingSteers.has(id) || navigationBlocked() || !currentUser) return;
   pendingSteers.set(id, view);
   updateControls();
@@ -2140,16 +2182,18 @@ async function steerCurrentTurn(text) {
     const response = await fetch('/api/codex/steer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...turn, prompt }),
+      body: JSON.stringify({ ...turn, prompt, quote }),
     });
     if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || '补充内容发送失败，请重试。');
     if (pendingSteers.get(id) !== view) return;
     if (activeConversationId !== id) {
-      if (drafts.get(id)?.text === text) forgetDraft(id);
+      const draft = drafts.get(id);
+      if (draft?.text === text && draft.quote === quote) forgetDraft(id);
       return;
     }
-    if (input.value === text) {
+    if (input.value === text && draftQuote === quote) {
       input.value = '';
+      setDraftQuote(null);
       saveDraft();
       input.style.height = 'auto';
     }
@@ -2221,7 +2265,8 @@ async function followReply(view, openConnection) {
         $('#chat-title').textContent = '新对话';
       }
       renderTranscript(activeConversation, true);
-      if (!input.value && !record.action) {
+      if (!input.value && !draftQuote && !selectedAttachments.length && !record.action) {
+        setDraftQuote(sent.quote);
         input.value = sent.text;
         selectedAttachments = sent.attachments;
         renderAttachmentList();
@@ -2261,7 +2306,7 @@ async function followReply(view, openConnection) {
   releaseReply(view);
   if (record.text) addReplyCopy(view, record.text);
   addFiles(view);
-  if (record.action === 'summary' && record.status === 'completed' && !refreshHistory && workspaceView.hidden && !input.value) {
+  if (record.action === 'summary' && record.status === 'completed' && !refreshHistory && workspaceView.hidden && !input.value && !draftQuote) {
     await startBranch(view.row, true);
     return;
   }
@@ -2320,8 +2365,8 @@ function forgetDraft(id) {
 }
 function saveDraft() {
   if (!currentUser || (!activeConversation && activeConversationId)) return;
-  if (input.value || selectedAttachments.length) {
-    drafts.set(activeConversationId, { text: input.value, attachments: selectedAttachments });
+  if (input.value || draftQuote || selectedAttachments.length) {
+    drafts.set(activeConversationId, { text: input.value, attachments: selectedAttachments, quote: draftQuote });
     try {
       localStorage.setItem(userStorageKey('draft:' + (activeConversationId || 'new')), JSON.stringify(drafts.get(activeConversationId)));
     } catch { $('#hint').textContent = '本机存储空间不足，草稿仅保存在本页'; }
@@ -2330,6 +2375,7 @@ function saveDraft() {
 function restoreDraft() {
   let draft = drafts.get(activeConversationId);
   try { draft ??= JSON.parse(localStorage.getItem(userStorageKey('draft:' + (activeConversationId || 'new')))); } catch {}
+  setDraftQuote(draft?.quote);
   input.value = draft?.text || '';
   selectedAttachments = draft?.attachments || [];
   renderAttachmentList();
@@ -2794,7 +2840,7 @@ for (const button of document.querySelectorAll('#context-card [data-action]')) {
   button.onclick = () => {
     if (activeReply || !activeConversation?.threadId || navigationBlocked()) return;
     $('#context-card').hidePopover();
-    if (input.value || selectedAttachments.length) return showHistoryAction('请先处理输入框中的草稿和附件。');
+    if (input.value || draftQuote || selectedAttachments.length) return showHistoryAction('请先处理输入框中的草稿、引用和附件。');
     const action = button.dataset.action;
     void send(action === 'compact' ? '精简当前上下文' :
       '请只用文字为新会话总结当前任务，列出目标、已确认的需求、已有进度、关键文件、待办和风险。不要执行操作，不要包含密钥或凭据。', action);
