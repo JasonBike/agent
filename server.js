@@ -231,6 +231,7 @@ function finishHistoryTurn(run, status, error) {
       run.reply.context = null;
     }
     // Keep the full count even when the browser disconnects or the detail limit is reached.
+    run.reply.stepCount = run.steps.size;
     run.reply.toolCount = 0;
     run.reply.steps = [];
     for (const payload of run.steps.values()) {
@@ -256,9 +257,9 @@ function finishHistoryTurn(run, status, error) {
 }
 
 function completion(run) {
-  const { model, durationMs, changes, toolCount, usage, context, attachments, status, action } = run.reply;
+  const { model, durationMs, changes, stepCount, toolCount, usage, context, attachments, status, action } = run.reply;
   return { type: 'done', revision: run.conversation.revision, files: attachments, compacted: action === 'compact' && status === 'completed',
-    report: { model, durationMs, changes, toolCount, usage, context, status } };
+    report: { model, durationMs, changes, stepCount, toolCount, usage, context, status } };
 }
 
 async function endThreadStream(threadId, status, error, readTitle = false) {

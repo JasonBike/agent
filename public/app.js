@@ -1008,6 +1008,7 @@ function renderTranscript(conversation, preservePosition = false, running = fals
     const view = assistantMessage(null, live);
     for (const step of message.steps || []) addStep(view, step);
     view.toolCount = Math.max(view.toolCount, message.toolCount || 0);
+    view.stepCount = message.stepCount || 0;
     renderMarkdown(view.answer, message.text || '');
     if (message.errorDetail) appendErrorDetails(view.answer, message.errorDetail);
     if (!live) {
@@ -1668,7 +1669,7 @@ function assistantMessage(record = null, running = true) {
   const view = { row, activity, header, cat: running ? startReplyCat(row) : null,
     list: $('.activity-list', activity), answer: $('.answer', row), meta: $('.message-meta', row),
     approvals: new Map(), steps: new Map(), stepTiming: new Map(), messageParts: new Map(), record,
-    toolCount: 0, activeTools: new Map(), writing: false,
+    toolCount: 0, stepCount: 0, hasThinking: false, activeSteps: new Map(), writing: false,
     activityElapsedMs: 0, activityStartedAt: running ? Date.now() : null, timer: null };
   header.addEventListener('click', () => toggleActivity(view, header.getAttribute('aria-expanded') !== 'true'));
   return view;
@@ -1676,7 +1677,7 @@ function assistantMessage(record = null, running = true) {
 
 function displayActivitySteps(view) {
   const expanded = view.header.getAttribute('aria-expanded') === 'true';
-  const live = view.activity.classList.contains('running') ? [...view.activeTools.values()].at(-1) : null;
+  const live = view.activity.classList.contains('running') ? [...view.activeSteps.values()].at(-1) : null;
   if (view.currentStep !== live) {
     view.currentStep?.classList.remove('current-step');
     view.currentStep = live;
@@ -1712,7 +1713,7 @@ function updateTimers(view) {
   const now = Date.now();
   const currentRunMs = view.activityStartedAt === null ? 0 : now - view.activityStartedAt;
   const totalMs = view.activityElapsedMs + currentRunMs;
-  $('.activity-duration', view.activity).textContent = !view.toolCount && totalMs >= 1000 ? formatDuration(totalMs) : '';
+  $('.activity-duration', view.activity).textContent = !view.steps.size && totalMs >= 1000 ? formatDuration(totalMs) : '';
   if (view.list.hidden) return;
   for (const [id, timing] of view.stepTiming) {
     const element = view.steps.get(id);
@@ -1745,18 +1746,25 @@ function setActivity(view, text, running = true) {
     view.activityElapsedMs += now - view.activityStartedAt;
     view.activityStartedAt = null;
   } else if (view.activityStartedAt === null && running) view.activityStartedAt = now;
-  view.header.hidden = !view.steps.size && !view.toolCount;
-  $('.activity-count', view.activity).textContent = view.toolCount ? `已使用 ${view.toolCount} 次工具` : '';
+  const count = Math.max(view.stepCount, view.steps.size, view.toolCount);
+  view.header.hidden = !count;
+  let title = view.toolCount ? '工具执行记录' : '处理过程';
+  if (view.hasThinking) title = view.toolCount ? '思考和工具执行' : '思考记录';
+  $('.activity-prefix', view.header).hidden = !view.hasThinking || !view.toolCount;
+  $('.activity-kind', view.header).textContent = title;
+  $('.activity-count', view.activity).textContent = count ? `${count} 步` : '';
+  view.header.title = `共 ${count} 步，使用工具 ${view.toolCount} 次`;
   const current = $('.activity-current', view.activity);
   const waiting = text === '需要你选择';
-  if (waiting) setCatPose(view, 'waiting');
-  else if (running) setCatPose(view, view.activeTools.size || view.writing ? 'typing' : 'thinking');
-  current.hidden = running ? view.writing || view.activeTools.size > 0 || text === '正在继续'
+  current.hidden = running ? view.writing || view.activeSteps.size > 0 || text === '正在继续'
     : text === '已完成' || text === '正在保存回复';
   $('.activity-label', current).textContent = text;
   view.activity.classList.toggle('running', running && !view.writing);
   view.activity.classList.toggle('waiting', waiting);
   displayActivitySteps(view);
+  const usingTool = view.currentStep && !view.currentStep.classList.contains('step-thinking');
+  if (waiting) setCatPose(view, 'waiting');
+  else if (running) setCatPose(view, view.writing || usingTool ? 'typing' : 'thinking');
   updateTimers(view);
   if (running && !view.timer) view.timer = setInterval(() => updateTimers(view), 100);
   if (!running && view.timer) { clearInterval(view.timer); view.timer = null; updateTimers(view); }
@@ -1774,6 +1782,7 @@ const stepStates = { running: 'loader-circle', error: 'circle-alert', interrupte
 function addStep(view, data) {
   const { id, title, subject = '', status = 'done', startedAtMs, completedAtMs, durationMs } = data;
   const isTool = data.isTool ?? (legacyTools.has(title) || title?.startsWith('调用工具'));
+  const thinking = title === '思考过程' || title === '思考中';
   let step = view.steps.get(id);
   if (!step) {
     step = document.createElement('details'); step.className = 'step';
@@ -1781,20 +1790,25 @@ function addStep(view, data) {
     const dot = document.createElement('span'); dot.className = 'step-state';
     const label = document.createElement('span'); label.className = 'step-label';
     const duration = document.createElement('span'); duration.className = 'step-duration';
-    summary.append(dot, makeIcon(stepIcons[title] || 'wrench'), label, duration, makeIcon('chevron-right'));
+    summary.append(dot);
+    if (thinking) {
+      view.hasThinking = true;
+      step.classList.add('step-thinking');
+    } else summary.append(makeIcon(stepIcons[title] || 'wrench'));
+    summary.append(label, duration, makeIcon('chevron-right'));
     step.append(summary);
     view.list.append(step);
     view.steps.set(id, step);
     if (isTool) view.toolCount++;
   }
-  if (isTool && status === 'running') view.activeTools.set(id, step);
-  else if (view.activeTools.delete(id) && !view.activeTools.size) toggleActivity(view, false);
+  if ((isTool || thinking) && status === 'running') view.activeSteps.set(id, step);
+  else if (view.activeSteps.delete(id) && !view.activeSteps.size) toggleActivity(view, false);
   if (step.dataset.status !== status) {
     step.dataset.status = status;
     $('.step-state', step).replaceChildren(makeIcon(stepStates[status] || 'check'));
   }
   const shell = title === '执行命令' || title === '执行操作';
-  const label = shell ? '执行 Shell 命令' : subject ? `${title} · ${subject}` : title;
+  const label = thinking ? '思考过程' : shell ? '执行 Shell 命令' : subject ? `${title} · ${subject}` : title;
   $('.step-label', step).textContent = label;
   $('summary', step).title = subject || label;
   const previousTiming = view.stepTiming.get(id) || {};
@@ -2107,6 +2121,7 @@ async function readCodexStream(view, response) {
       if (payload.type === 'done') {
         doneReceived = true;
         Object.assign(view.record, payload.report || {});
+        view.stepCount = view.record.stepCount || 0;
         view.record.attachments = payload.files || [];
         view.snapshot = null;
         followFiles(view);
