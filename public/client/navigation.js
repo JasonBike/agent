@@ -1,0 +1,167 @@
+import { navigationBlocked, session, pendingStarts } from './state.js';
+import { workspaceView, messages, $, archiveDirectory, compactLayout, input } from './dom.js';
+import { locate, notifyCat } from '../tools.js';
+import { rememberSelection, showHistoryMessage } from './save-queue.js';
+import { closeModelPicker, syncWorkspacePreferences } from './models.js';
+import { setWelcome } from '../bilu.js';
+import { closePreview } from '../preview.js';
+import { loadWorkspaceSummary, cancelWorkspace } from './workspace.js';
+
+export function createNavigation({
+  composer,
+  sidebar,
+  viewport,
+  controls,
+  transcript,
+  history,
+  archive,
+  notifications,
+  replies,
+}) {
+  async function openConversation(id, { focus = true, position, query, latest = false } = {}) {
+    if (navigationBlocked() || !session.currentUser) return;
+    if (session.activeReply && session.activeConversationId === id) {
+      if (!workspaceView.hidden) showWorkspacePage(false);
+      sidebar.closeMobileSidebar();
+      const row = locate(messages, position, query);
+      if (row) viewport.jumpToQuestion(row);
+      return;
+    }
+    session.historyLoading = true;
+    controls.updateControls();
+    let result;
+    try {
+      // A rapid switch back can precede the initial POST reaching the server.
+      await pendingStarts.get(id);
+      const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`, { cache: 'no-store' });
+      if (response.status === 404 && !focus && id === session.activeConversationId) {
+        session.activeConversation = null;
+        session.activeConversationId = null;
+        rememberSelection();
+        transcript.renderTranscript(null);
+        $('#chat-title').textContent = '新对话';
+        history.renderHistory();
+        return;
+      }
+      if (!response.ok) throw new Error('暂时无法打开这条对话，请重试。');
+      result = await response.json();
+    } catch (error) {
+      showHistoryMessage(error.message);
+      return;
+    } finally {
+      session.historyLoading = false;
+      controls.updateControls();
+    }
+    if (result.conversation.archived) {
+      if (id === session.activeConversationId) {
+        session.activeConversation = null;
+        session.activeConversationId = null;
+        rememberSelection();
+        transcript.renderTranscript(null);
+        $('#chat-title').textContent = '新对话';
+      }
+      showWorkspacePage(true);
+      archiveDirectory.open = true;
+      archive.showArchivedTranscript(result.conversation);
+      return;
+    }
+    const preservePosition = !focus && session.activeConversation?.id === id;
+    if (session.activeConversation || id !== session.activeConversationId) composer.saveDraft();
+    viewport.savePosition();
+    const jumpToReply =
+      latest || (!query && position == null && notifications.unread.get(id) === notifications.newReplyLabel);
+    notifications.updateUnread(id);
+    replies.detachReply();
+    $('#hint').textContent = '';
+    session.activeConversation = result.conversation;
+    session.activeConversationId = session.activeConversation.id;
+    session.backgroundReplies.delete(id);
+    rememberSelection();
+    if (!workspaceView.hidden) showWorkspacePage(false);
+    history.renderHistory();
+    const view = transcript.renderTranscript(session.activeConversation, preservePosition, result.running);
+    composer.restoreDraft();
+    const row = locate(messages, position, query);
+    if (row) viewport.jumpToQuestion(row);
+    else if (jumpToReply) viewport.jumpToAnswer();
+    else if (!preservePosition) viewport.restorePosition();
+    $('#chat-title').textContent = session.activeConversation.title;
+    sidebar.closeMobileSidebar();
+    if (focus && !compactLayout.matches) input.focus({ preventScroll: true });
+    if (view) void replies.reconnectReply(view);
+  }
+
+  function reset() {
+    if (session.uploadingCount || session.historyLoading) return;
+    viewport.savePosition();
+    if (session.activeConversation) composer.saveDraft();
+    replies.detachReply();
+    session.activeConversation = null;
+    session.activeConversationId = null;
+    if (!workspaceView.hidden) showWorkspacePage(false);
+    closeModelPicker();
+
+    viewport.resetScroll();
+    rememberSelection();
+    history.renderHistory();
+    transcript.clearTranscript();
+    setWelcome(true);
+    $('#chat-title').textContent = '新对话';
+    sidebar.closeMobileSidebar();
+    $('#hint').textContent = '';
+    composer.restoreDraft();
+    input.focus();
+  }
+
+  function showWorkspacePage(visible, { updateHistory = true, focus = false } = {}) {
+    if (!session.currentUser) return;
+    const path = visible ? '/workspace' : '/';
+    if (updateHistory && location.pathname !== path) window.history.pushState(null, '', path);
+    if (visible) {
+      viewport.savePosition();
+      composer.inputHistory.cancel();
+    }
+    if (visible || !workspaceView.hidden) closePreview();
+    workspaceView.hidden = !visible;
+    $('#chat-view').hidden = visible;
+    viewport.questions.close();
+    $('#chat-title').hidden = visible;
+    const nav = $('#nav-home');
+    if (visible) nav.setAttribute('aria-current', 'page');
+    else nav.removeAttribute('aria-current');
+    sidebar.closeMobileSidebar();
+    closeModelPicker();
+    history.renderHistory();
+    document.title = visible ? '我的空间 · 比鲁' : '比鲁';
+    if (visible) {
+      syncWorkspacePreferences();
+      composer.library.refresh();
+      void loadWorkspaceSummary();
+      if (archiveDirectory.open) void archive.loadArchivePage();
+      if (focus) $('#workspace-title').focus();
+    } else {
+      cancelWorkspace();
+      archive.cancelArchive();
+      if (focus) input.focus();
+      if (!session.activeConversation && session.activeConversationId)
+        void openConversation(session.activeConversationId, { focus });
+      else if (
+        session.activeConversation &&
+        notifications.unread.get(session.activeConversationId) === notifications.newReplyLabel
+      ) {
+        notifyCat();
+        viewport.jumpToAnswer();
+      }
+    }
+  }
+
+  $('#new-chat').addEventListener('click', reset);
+  $('#reset').addEventListener('click', reset);
+  $('#nav-home').addEventListener('click', () => showWorkspacePage(true, { focus: true }));
+  $('#close-workspace').addEventListener('click', () => showWorkspacePage(false, { focus: true }));
+  window.addEventListener('popstate', () =>
+    showWorkspacePage(location.pathname === '/workspace', { updateHistory: false })
+  );
+
+  return { showWorkspacePage, openConversation, reset };
+}

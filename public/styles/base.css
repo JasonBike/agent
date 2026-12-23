@@ -1,0 +1,147 @@
+/* 比鲁 · Palette shared by the sign-in, conversation and workspace views */
+:root {
+  color-scheme: light;
+  --ink: #203932;
+  --secondary: #425e55;
+  --muted: #667c75;
+  --accent: #179475;
+  --accent-ink: #08765b;
+  --button-start: #199b7c;
+  --button-end: #08785e;
+  --sky: #fff;
+  --surface: #fff;
+  --card: #fff;
+  --sidebar: #f7fbfa;
+  --base: #f6fbf9;
+  --line: #dce9e5;
+  --tint: #eff8f5;
+  --wash: #dcf5ed;
+  --emphasis: #b7e8d9;
+  --focus: #71c6ae;
+  --chart-input: #199b7c;
+  --chart-output: #7a8edc;
+  --danger: #b5314b;
+  --danger-bg: #fff1f3;
+  --shadow-tint: #214d3e0e;
+  --scrim: #102c2640;
+  --scene: none;
+  --overlay: color-mix(in srgb, var(--surface) 72%, transparent);
+  --focus-ring: color-mix(in srgb, var(--accent) 12%, transparent);
+  --button-shadow: color-mix(in srgb, var(--button-end) 20%, transparent);
+  --shadow: 0 12px 40px var(--shadow-tint), 0 2px 8px var(--shadow-tint);
+  --reading-width: 778px;
+  --gutter: clamp(20px, 4vw, 72px);
+  --ui: ui-rounded, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font: 15px/1.5 var(--ui);
+  color: var(--ink);
+  background: var(--sky);
+  -webkit-font-smoothing: antialiased;
+  text-size-adjust: 100%;
+}
+
+:root[data-theme="garden"] {
+  --ink: #482f29;
+  --secondary: #6d554b;
+  --muted: #866b5e;
+  --accent: #dc603d;
+  --accent-ink: #ab4127;
+  --button-start: #ef8155;
+  --button-end: #d85137;
+  --sky: #fff6e5;
+  --card: rgb(255 253 249 / .94);
+  --sidebar: #fffbf6;
+  --base: #fffaf4;
+  --line: #f0e1d8;
+  --tint: #fcf5ee;
+  --wash: #ffe9dc;
+  --emphasis: #ffdbbe;
+  --focus: #ee976e;
+  --chart-input: #df714d;
+  --chart-output: #49a39d;
+  --shadow-tint: #94512214;
+  --scrim: #4123184d;
+  --scene: url("/bilu-garden.webp");
+}
+
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --ink: #f4f2ff;
+  --secondary: #d3d6e9;
+  --muted: #acb5d4;
+  --accent: #b2adff;
+  --accent-ink: #c7c4ff;
+  --button-start: #8875e8;
+  --button-end: #6555ca;
+  --sky: #151a32;
+  --surface: #222841;
+  --card: rgb(34 40 65 / .95);
+  --sidebar: #181e34;
+  --base: #171c30;
+  --line: #3d455f;
+  --tint: #2c344f;
+  --wash: #393862;
+  --emphasis: #514f86;
+  --focus: #a599f0;
+  --chart-input: #a798ff;
+  --chart-output: #54cabe;
+  --danger: #ff9aab;
+  --danger-bg: #46293e;
+  --shadow-tint: #05081836;
+  --scrim: #03051e85;
+  --scene: url("/bilu-lake.webp");
+}
+
+* { box-sizing: border-box; }
+body, h1, h2, h3, p { margin: 0; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button, select, summary { cursor: pointer; }
+button {
+  border: none;
+  padding: 0;
+  background: transparent;
+  transition: background-color .16s, color .16s, box-shadow .16s, opacity .16s;
+}
+button:disabled { cursor: default; opacity: .52; }
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+[hidden], .hidden, .auth-locked { display: none !important; }
+.error { color: var(--danger); }
+::selection { background: var(--emphasis); color: var(--ink); }
+::placeholder { color: var(--muted); opacity: 1; }
+i[class^="icon-"] { display: inline-flex; line-height: 1; flex: none; align-items: center; justify-content: center; }
+.tool-button {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--secondary);
+  border-radius: 10px;
+  font-size: 18px;
+}
+.tool-button:hover:not(:disabled), .tool-button[aria-expanded="true"] { background: var(--tint); color: var(--accent-ink); }
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: .035em;
+}
+bilu-cat, bilu-cat img { display: block; width: 100%; height: 100%; }
+.wordmark > img, .wordmark bilu-cat { width: 40px; height: 40px; }
+.primary, .send {
+  background: linear-gradient(114deg, var(--button-start), var(--button-end));
+  box-shadow: 0 4px 12px var(--button-shadow), inset 0 1px #ffffff36;
+  font-weight: 600;
+  color: white;
+}
+.primary:hover:not(:disabled), .send:hover:not(:disabled) { filter: brightness(1.06); box-shadow: 0 6px 16px var(--button-shadow); }
+.primary:active, .send:active { transform: translateY(1px); }
+@keyframes appear {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes spin { to { transform: rotate(360deg); } }

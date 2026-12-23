@@ -1,0 +1,41 @@
+/* Attachments */
+.attachment-row, .user-attachment-list, .archive-files { display: flex; flex-wrap: wrap; gap: 7px; }
+.attachment-row { padding: 0 5px 13px; }
+.attachment-chip, .user-attachment, .file-citation {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  border-radius: 10px;
+  background: var(--base);
+  border: 1px solid var(--line);
+}
+.attachment-chip { max-width: min(100%, 248px); padding-right: 5px; }
+.attachment-chip button { padding: 4px; border-radius: 6px; display: inline-grid; place-items: center; }
+.attachment-chip button:hover { color: var(--danger); background: var(--danger-bg); }
+.user-attachment-list, .archive-files { margin-top: 10px; }
+.user-attachment, .file-citation, .answer .file-citation { background: var(--surface); text-decoration: none; color: var(--secondary); }
+:is(a,button):is(.file-citation,.user-attachment):hover { border-color: var(--focus); background: var(--surface); }
+.file-citation { vertical-align: middle; margin: 5px 4px; }
+.user-attachment-details, .file-citation-copy { display: grid; min-width: 0; gap: 2px; text-align: left; }
+.file-citation i, .user-attachment i, .attachment-chip > i { color: var(--accent); font-size: 18px; }
+.user-attachment small, .file-citation small { color: var(--muted); }
+.clipboard-buffer { position: fixed; top: 0; left: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+.file-drop-overlay { position: fixed; inset: 0; z-index: 35; display: grid; place-items: center; pointer-events: none; }
+.file-drop-card {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: min(320px, calc(100vw - 40px));
+  padding: 20px;
+  border: 1px dashed var(--accent);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+.file-drop-card i { font-size: 26px; color: var(--accent); }
+.file-drop-card small { color: var(--muted); }

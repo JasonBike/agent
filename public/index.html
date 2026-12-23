@@ -184,11 +184,13 @@
             <button type="button" class="tool-button" id="remove-quote" aria-label="移除引用" title="移除引用"><i class="icon-x" aria-hidden="true"></i></button>
           </div>
           <div class="attachment-row" id="attachment-row" hidden></div>
+          <button type="button" id="restore-input" title="Esc 还原草稿" hidden></button>
           <textarea id="input" rows="3" placeholder="输入消息，或拖入文件和图片…" maxlength="12000" aria-label="输入消息"></textarea>
           <div class="composer-bottom">
             <button class="tool-button attach-button" id="attach-button" type="button" aria-label="添加文件或截图" title="添加文件或截图">
               <i class="icon-paperclip" aria-hidden="true"></i>
             </button>
+            <button class="tool-button" id="history-trigger" type="button" aria-label="输入历史" aria-expanded="false" aria-controls="input-history" title="输入历史 · 空输入框按 ↑"><i class="icon-history" aria-hidden="true"></i></button>
             <input id="file-input" type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.odt,.ods,.odp,.txt,.md,.markdown,.json,.csv,.tsv,.yaml,.yml,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.java,.sql,.log,.toml,.sh,.rs,.swift">
             <div class="model-controls">
               <select id="model-select" hidden disabled></select>
@@ -375,6 +377,12 @@
   <header><h2 id="turn-dialog-title">执行报告</h2><button class="tool-button" type="button" aria-label="关闭报告"><i class="icon-x"></i></button></header>
   <div class="turn-report"></div>
 </dialog>
+<section class="popover" id="input-history" popover aria-label="输入历史">
+  <header><strong>输入历史</strong><button type="button" class="tool-button" aria-label="关闭输入历史" popovertarget="input-history" popovertargetaction="hide"><i class="icon-x"></i></button></header>
+  <div class="input-history-scope"><button type="button" data-scope="chat">当前对话</button><button type="button" data-scope="account">我的对话</button></div>
+  <div id="input-history-list"></div>
+  <footer>仅填入文字 · ↑ ↓ 切换 · Esc 还原</footer>
+</section>
 <dialog class="theme-dialog" id="theme-dialog" aria-labelledby="theme-heading">
   <header>
     <h2 id="theme-heading">切换皮肤</h2>

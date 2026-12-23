@@ -1,0 +1,166 @@
+/* Theme chooser */
+.theme-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 7px 11px;
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--overlay);
+  color: var(--secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.theme-trigger i { font-size: 17px; }
+.theme-trigger:hover { color: var(--accent-ink); background: var(--wash); }
+.auth-theme {
+  position: absolute;
+  top: calc(clamp(24px, 4.5vh, 56px) + 5px);
+  right: clamp(24px, 4vw, 80px);
+}
+.theme-dialog { width: min(572px, calc(100vw - 28px)); border: 1px solid var(--line); }
+.theme-dialog header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.theme-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
+.theme-options button {
+  overflow: hidden;
+  border-radius: 15px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+  font-size: 14px;
+}
+.theme-options button:hover { border-color: var(--focus); }
+.theme-options button[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  color: var(--accent-ink);
+  background: var(--tint);
+  font-weight: 600;
+}
+.theme-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: 1;
+  padding: 10px 12px;
+}
+[aria-pressed="true"] > .theme-label::after {
+  content: "\e070";
+  font: 14px/1 lucide;
+  background: var(--button-end);
+  color: #fff;
+  border-radius: 50%;
+  padding: 3px;
+}
+.theme-preview {
+  display: flex;
+  aspect-ratio: 3 / 2;
+  align-items: center;
+  justify-content: center;
+  gap: 5%;
+  background: white center / cover;
+  border-bottom: 1px solid var(--line);
+}
+[data-skin="garden"] .theme-preview { background-image: url("/bilu-garden.webp"); }
+[data-skin="night"] .theme-preview { background-image: url("/bilu-lake.webp"); }
+.theme-preview img { width: 40%; }
+
+/* Bilu sits on the top edge of the sign-in card. */
+.napping-cat img { display: block; width: 100%; height: auto; }
+
+/* Sign-in */
+.auth-screen {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 132px 20px 106px;
+  background: var(--sky);
+}
+.auth-screen::before, .chat-view:has(.welcome:not(.hidden))::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--scene) center bottom / 100% auto no-repeat;
+  mask-image: linear-gradient(to top, black 0 min(43dvh, 47vw), transparent min(92dvh, 66vw));
+}
+.auth-brand { position: absolute; top: clamp(24px, 4.5vh, 56px); left: clamp(24px, 4vw, 80px); font-size: 24px; }
+.auth-brand img { width: 46px; height: 46px; }
+.auth-card {
+  position: relative;
+  width: min(100%, 414px);
+  padding: 44px 39px 28px;
+  border: 1px solid var(--line);
+  border-radius: 32px;
+  background: var(--card);
+  box-shadow: 0 26px 80px var(--shadow-tint), 0 4px 16px var(--shadow-tint);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  text-align: center;
+  animation: appear .32s ease-out;
+}
+.napping-cat {
+  width: 180px;
+  position: absolute;
+  bottom: calc(100% - 24px);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.auth-card h1 { font-size: 30px; font-weight: 660; letter-spacing: -.035em; }
+#auth-subtitle { color: var(--muted); font-size: 14px; margin: 6px 0 29px; }
+.auth-form { display: grid; gap: 19px; text-align: left; }
+.field label { font-size: 14px; font-weight: 550; display: block; margin: 0 0 7px 2px; }
+.input-box {
+  display: flex;
+  align-items: center;
+  padding: 0 9px 0 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 1px 3px var(--shadow-tint);
+  transition: border-color .18s, box-shadow .18s;
+}
+.input-box > i { font-size: 17px; color: var(--muted); }
+.input-box:focus-within, .search-box:focus-within, .history-search:focus {
+  background: var(--surface);
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.input-box:focus-within > i { color: var(--accent); }
+.input-box input, .search-box input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 10px;
+  height: 46px;
+  font-size: 14px;
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+.input-box input:-webkit-autofill { -webkit-box-shadow: 0 0 0 50px var(--surface) inset; -webkit-text-fill-color: var(--ink); }
+.history-search, .conversation-dialog input { background: var(--surface); }
+#password-visibility { color: var(--muted); }
+.auth-error { color: var(--danger); font-size: 13px; }
+.auth-submit {
+  margin-top: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 16px;
+  height: 48px;
+  font-size: 16px;
+}
+.auth-submit i { font-size: 18px; transition: transform .2s; }
+.auth-submit:hover i { transform: translateX(3px); }
+.auth-submit:disabled { opacity: .75; cursor: wait; }
+.auth-submit[aria-busy="true"] i { animation: spin .9s linear infinite; }
+.auth-switch { margin-top: 24px; color: var(--muted); font-size: 14px; }
+.auth-switch button { color: var(--accent-ink); font-weight: 600; padding: 3px; }
+.auth-switch button:hover { text-decoration: underline; text-underline-offset: 4px; }

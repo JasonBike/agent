@@ -1,0 +1,121 @@
+.activity {
+  --activity-ink: #70717f;
+  --activity-subtle: #9396a5;
+  --activity-pulse: #ff6c91;
+  --activity-stripe: #d4d5dd;
+  --activity-surface: #f8f9fb;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  margin: 0 0 14px;
+  font: 400 15px/1.55 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  letter-spacing: .055em;
+  color: var(--activity-ink);
+}
+:root[data-theme="garden"] .activity {
+  --activity-ink: #78645f;
+  --activity-subtle: #92786d;
+  --activity-stripe: #e6d4c7;
+  --activity-surface: #fff8ef;
+}
+:root[data-theme="night"] .activity {
+  --activity-ink: #c3c5db;
+  --activity-subtle: #a3a8c6;
+  --activity-pulse: #ff8dad;
+  --activity-stripe: #515a78;
+  --activity-surface: #292f49;
+}
+.activity:has(.activity-header[hidden] + .activity-current[hidden]) { display: none; }
+.activity-header, .activity-current, .step summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.activity-header { width: fit-content; padding: 2px 0; gap: 10px; letter-spacing: inherit; font-weight: 400; text-align: left; }
+.activity-title { min-width: 0; }
+@container (max-width: 380px) {
+  .activity-prefix { display: none; }
+}
+.activity-header > i { flex: none; }
+.activity-header:hover { color: var(--accent-ink); }
+.activity .icon-chevron-right { flex: none; font-size: 13px; transition: transform .18s; color: var(--activity-subtle); }
+.activity-header[aria-expanded="true"] .icon-chevron-right, .step[open] .icon-chevron-right { transform: rotate(90deg); }
+.activity-count, .activity-duration, .step-duration {
+  font-size: inherit;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .025em;
+  color: var(--activity-subtle);
+}
+.activity-count:empty, .activity-duration:empty, .step-duration:empty { display: none; }
+.activity-current { min-height: 24px; }
+.activity-star { font-size: 20px; }
+.activity-header:not([hidden]) + .activity-current .activity-star { display: none; }
+.activity.running .activity-star { animation: twinkle 1.35s ease-in-out infinite; }
+.activity.waiting .activity-label { color: var(--accent-ink); }
+.step-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes twinkle {
+  0%, 100% { transform: scale(.78) rotate(-8deg); opacity: .42; }
+  50% { transform: scale(1.08) rotate(12deg); opacity: 1; }
+}
+.activity-list { min-width: 0; }
+.activity-list:empty { display: none; }
+.activity:has(.activity-list:not([hidden], :empty)) { margin-bottom: 20px; }
+.activity-header[aria-expanded="false"] ~ .activity-list .step:not(.current-step) { display: none; }
+.step summary { width: fit-content; gap: 9px; padding: 5px 0; line-height: 1.6; }
+.step summary:hover { color: var(--secondary); }
+.step summary > i:not(.icon-chevron-right) { font-size: 16px; flex: none; }
+.step-duration { color: inherit; }
+.step-state { display: inline-flex; flex: none; justify-content: center; width: 14px; color: var(--accent-ink); }
+.step[data-status="running"] .step-state { color: var(--activity-pulse); }
+.step-state .icon-loader-circle {
+  width: 12px;
+  height: 12px;
+  background: repeating-conic-gradient(from -5deg, currentColor 0 10deg, transparent 10deg 45deg);
+  border-radius: 50%;
+  animation: spin 2.4s linear infinite;
+}
+.step-state .icon-loader-circle::before { content: none; }
+.step[data-status="running"] .step-duration::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 10px;
+  vertical-align: .15em;
+  border-radius: 50%;
+  background: var(--activity-pulse);
+  animation: twinkle 1.35s ease-in-out infinite;
+}
+.step-state .icon-circle-alert { color: var(--danger); }
+.step[inert] .icon-chevron-right { display: none; }
+.step-content, .approval-detail, .error-details pre {
+  font: 13px/1.65 ui-monospace, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 230px;
+  overflow: auto;
+  background: var(--base);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.step-content {
+  margin: 4px 0 8px 25px;
+  padding: 10px 16px;
+  background: var(--activity-surface);
+  border: 0;
+  border-inline-start: 3px solid var(--activity-stripe);
+  border-radius: 0;
+  letter-spacing: normal;
+  line-height: 1.65;
+}
+.step-thinking .step-content { font: inherit; line-height: 1.7; letter-spacing: .015em; }
+.step[open] .step-content { animation: appear .16s ease-out; }

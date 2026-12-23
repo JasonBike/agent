@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "admin": "node server.js --admin",
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test",
+    "test:browser": "node scripts/browser-check.mjs",
+    "benchmark": "node scripts/benchmark.mjs"
   },
   "dependencies": {
     "diff": "^9.0.0",

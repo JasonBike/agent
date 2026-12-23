@@ -2,6 +2,8 @@
 
 A local Codex workspace with streamed activity, collapsible steps, and real approval cards.
 
+[重构后的模块说明、存储兼容性和测试方法](ARCHITECTURE.md)
+
 ## Run
 
 Requires Node.js 24+ and the Codex CLI installed and authenticated on the same machine.
@@ -54,6 +56,10 @@ Deploy the updated code and restart the Node process. Bilu sets `summary: "auto"
 Clicking the cat opens an invitation. Accepting it or requesting another joke starts one model call using the selected model and low reasoning effort when available. It consumes the server's Codex quota. Each joke uses a separate ephemeral thread in an empty temporary directory. The app sends a fixed writing prompt with a random topic, without the active transcript, draft or attachments. Closing the bubble hides the result. A request already sent can still consume quota.
 
 The admin panel lists calls by account and period, with model, request time, duration, status and reported token counts. The SQLite table `joke_calls` stores metadata only. Measured usage, including any reported for failed attempts, contributes to account and workspace totals. Missing measurements appear as a dash. Joke calls do not create chat entries or increase the message count.
+
+## Input history
+
+With the composer empty, press ↑ to recall an earlier prompt. Use ↑ / ↓ to browse, and Esc to restore the draft before editing. The history button next to the paperclip also works on mobile. An existing chat starts with its own prompts. In a new chat the picker starts with recent prompts from your account. Select either scope in the picker. Only text is recalled. Attachments and quotes already in the composer remain unchanged. A prompt is sent only on submission.
 
 ## Conversation tools
 
