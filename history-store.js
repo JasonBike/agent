@@ -38,6 +38,11 @@ const schema = `
     conversation INTEGER PRIMARY KEY REFERENCES conversations(row_id) ON DELETE CASCADE,
     token TEXT NOT NULL UNIQUE, snapshot TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS reply_shares (
+    conversation INTEGER NOT NULL REFERENCES conversations(row_id) ON DELETE CASCADE,
+    position INTEGER NOT NULL, token TEXT NOT NULL UNIQUE, snapshot TEXT NOT NULL,
+    PRIMARY KEY(conversation, position)
+  );
   CREATE TABLE IF NOT EXISTS conversation_archive_jobs (
     conversation INTEGER PRIMARY KEY REFERENCES conversations(row_id) ON DELETE CASCADE,
     archived INTEGER NOT NULL
@@ -171,6 +176,10 @@ export async function openHistoryStore(dataDirectory) {
   const createShare = db.prepare('INSERT INTO conversation_shares VALUES (?, ?, ?)');
   const removeShare = db.prepare('DELETE FROM conversation_shares WHERE conversation = ?');
   const findShare = db.prepare('SELECT snapshot FROM conversation_shares WHERE token = ?');
+  const findSharedReply = db.prepare('SELECT snapshot FROM reply_shares WHERE token = ?');
+  const replyLink = db.prepare('SELECT token FROM reply_shares WHERE conversation=? AND position=?');
+  const publishReply = db.prepare('INSERT INTO reply_shares VALUES (?,?,?,?)');
+  const revokeReply = db.prepare('DELETE FROM reply_shares WHERE conversation=? AND position=?');
   const stageArchive = db.prepare(`INSERT INTO conversation_archive_jobs
     SELECT row_id, ? FROM conversations WHERE owner = ? AND id = ?
     ON CONFLICT(conversation) DO UPDATE SET archived=excluded.archived`);
@@ -417,8 +426,28 @@ export async function openHistoryStore(dataDirectory) {
         return { conversation: summaryOf(find.get(owner, id)) };
       });
     },
+    replyShare(owner, id, position, change) {
+      const row = find.get(owner, id);
+      if (!row || !Number.isSafeInteger(position) || position < 0) throw new Error('找不到这条回答');
+      const message = JSON.parse(row.messages)[position];
+      if (message?.role !== 'assistant' || !message.text?.trim() || (message.status && message.status !== 'completed')) {
+        throw new Error('只能分享已经完成的回答');
+      }
+      const key = [row.row_id, position];
+      let token = replyLink.get(...key)?.token || null;
+      if (change?.revoke) {
+        revokeReply.run(...key);
+        token = null;
+      } else if (change?.token && !token) {
+        if (row.revision !== change.revision) throw new Error('会话有更新，请重新打开分享预览。');
+        token = change.token;
+        const snapshot = { title: '比鲁的回答', messages: [{ role: 'assistant', text: message.text }] };
+        publishReply.run(...key, token, JSON.stringify(snapshot));
+      }
+      return { token, text: message.text, revision: row.revision };
+    },
     shared(token) {
-      const row = findShare.get(token);
+      const row = findShare.get(token) || findSharedReply.get(token);
       return row ? JSON.parse(row.snapshot) : null;
     },
     wasDeleted(owner, id) { return Boolean(wasDeleted.get(owner, id)); },

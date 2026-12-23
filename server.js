@@ -145,10 +145,19 @@ function sendToThread(threadId, payload) {
   if (run) {
     if (payload.type === 'reasoning-delta') {
       const previous = run.steps.get(payload.itemId);
-      run.steps.set(payload.itemId, { ...payload, delta: (previous?.delta || '') + payload.delta });
+      const prefix = previous?.delta || '';
+      if (prefix && payload.summaryIndex != null && previous.summaryIndex !== payload.summaryIndex) {
+        payload.delta = '\n\n' + payload.delta;
+      }
+      run.steps.set(payload.itemId, { ...payload, delta: prefix + payload.delta });
     } else if (payload.event?.item && !['agentMessage', 'userMessage', 'agent_message', 'user_message'].includes(payload.event.item.type)) {
       const id = payload.event.item.id;
       const previous = run.steps.get(id);
+      // Some providers send the readable summary only in deltas. Preserve it
+      // when the completion item omits that text, including for disconnected clients.
+      if (previous && payload.event.item.type === 'reasoning' && !activityStep(payload.event).detail.trim()) {
+        payload.event.item.summary = previous.type === 'reasoning-delta' ? [previous.delta] : previous.event.item.summary;
+      }
       if (previous?.event?.item) {
         payload.event.item = { ...previous.event.item, ...payload.event.item };
       }
@@ -411,7 +420,8 @@ function handleAppServerMessage(message) {
     return;
   }
   if (message.method === 'item/reasoning/summaryTextDelta' && typeof message.params?.delta === 'string') {
-    sendToThread(threadId, { type: 'reasoning-delta', itemId: message.params.itemId, delta: message.params.delta });
+    sendToThread(threadId, { type: 'reasoning-delta', itemId: message.params.itemId,
+      summaryIndex: message.params.summaryIndex ?? 0, delta: message.params.delta });
     return;
   }
   if (message.method === 'item/commandExecution/outputDelta') {
@@ -429,6 +439,12 @@ function handleAppServerMessage(message) {
   };
   if (itemEvents[message.method] && message.params?.item) {
     const item = message.params.item;
+    if (item.type === 'reasoning') {
+      const { id, type, summary, status, startedAtMs, completedAtMs, durationMs } = item;
+      sendToThread(threadId, { type: 'event', event: { type: itemEvents[message.method],
+        item: { id, type, summary, status, startedAtMs, completedAtMs, durationMs } } });
+      return;
+    }
     if (message.method === 'item/completed' && item.type === 'agentMessage' && item.text) {
       recordReplyText(sessions.get(threadId)?.historyTurn, item.id, item.text, false);
     }
@@ -1157,7 +1173,7 @@ async function handleChat(request, response, user) {
     if (!run && response.destroyed) return;
     if (run?.outputDirectory) run.documentTimer = watchDocuments(run, payload => sendToThread(threadId, payload));
     if (action === 'compact') await rpc('thread/compact/start', { threadId });
-    else await rpc('turn/start', { threadId, ...requestInput, model: selectedModel.model || selectedModel.id, effort: selectedEffort });
+    else await rpc('turn/start', { threadId, ...requestInput, model: selectedModel.model || selectedModel.id, effort: selectedEffort, summary: 'auto' });
     await finished;
     if (!run && !response.writableEnded && session.turnId) {
       await rpc('turn/interrupt', { threadId, turnId: session.turnId }, 12000).catch(() => {});
@@ -1504,6 +1520,21 @@ async function main() {
           type:q.get('type') || '', origin:q.get('origin') || '', offset, limit:31 });
         return response.writeHead(200, {'Content-Type':'application/json', 'Cache-Control':'private, no-store'})
           .end(JSON.stringify({files:rows.slice(0,30), next:rows.length>30 ? offset+30 : null}));
+      }
+      if (url.pathname === '/api/reply-share' && ['GET', 'POST', 'DELETE'].includes(request.method)) {
+        const id = url.searchParams.get('id');
+        const index = url.searchParams.get('position');
+        if (!id || !/^\d+$/.test(index)) throw new Error('无效的回答位置');
+        const position = Number(index);
+        const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' };
+        if (request.method === 'GET') {
+          const preview = historyStore.replyShare(user.id, id, position);
+          return response.writeHead(200, headers).end(JSON.stringify(preview));
+        }
+        const change = request.method === 'DELETE' ? { revoke:true }
+          : { token:randomBytes(24).toString('base64url'), revision:(await readJson(request)).revision };
+        const result = await historyWriter.enqueue(() => historyStore.replyShare(user.id, id, position, change));
+        return response.writeHead(200, headers).end(JSON.stringify(result));
       }
       if (url.pathname === '/api/bookmarks' && ['GET','POST'].includes(request.method)) {
         if (request.method === 'POST') {

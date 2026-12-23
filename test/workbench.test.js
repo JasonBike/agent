@@ -74,3 +74,37 @@ test('generated files exclude links, sibling directories and nested files', asyn
   const result = await collectFiles(await realpath(out),path.join(dir,'uploads'));
   assert.deepEqual(result.map(file => file.name),['报告.csv']);
 });
+
+test('single-answer public links contain only the selected answer and are independently revocable', async t => {
+  const db = await openHistoryStore(await temp(t));
+  const conversation = {
+    ownerId: 'alice', id: 'chat', title: 'private title', threadId: 'thread', revision: 3, createdAt: 1, updatedAt: 2,
+    messages: [
+      { role: 'user', text: 'private question' },
+      { role: 'assistant', text: 'first answer', status: 'completed', steps: [{detail:'private command'}],
+        attachments:[{id:'file',name:'private.png',extension:'.png'}] },
+      { role: 'user', text: 'another question' },
+      { role: 'assistant', text: 'second answer', status: 'completed' },
+      { role: 'assistant', text: 'unfinished', status: 'running' },
+    ]
+  };
+  db.save([conversation]);
+  const share = (position, change) => db.replyShare('alice','chat',position,change);
+  assert.equal(share(1).token,null);
+  assert.throws(() => db.replyShare('bob','chat',1,{token:'bad',revision:3}));
+  assert.throws(() => share(1,{token:'stale',revision:2}));
+  assert.throws(() => share(0,{token:'user',revision:3}));
+  assert.throws(() => share(4,{token:'unfinished',revision:3}));
+  share(1,{token:'one',revision:3});
+  share(3,{token:'two',revision:3});
+  db.manage('alice','chat',{shareToken:'all'});
+  assert.deepEqual(db.shared('one'),{title:'比鲁的回答',messages:[{role:'assistant',text:'first answer'}]});
+  assert.equal(share(1,{token:'repeated',revision:3}).token,'one');
+  share(1,{revoke:true});
+  assert.equal(db.shared('one'),null);
+  assert.equal(db.shared('two').messages[0].text,'second answer');
+  assert.equal(db.shared('all').messages[0].text,'private question');
+  db.manage('alice','chat',{remove:true});
+  assert.equal(db.shared('two'),null);
+  assert.equal(db.shared('all'),null);
+});

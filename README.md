@@ -45,6 +45,10 @@ The chat handles `item/tool/requestUserInput` and standard MCP form elicitations
 
 The model and reasoning effort selectors use the values returned by the signed-in Codex app-server, instead of a hard-coded model catalog. A selected model and effort are passed with each new turn.
 
+### Automatic reasoning summaries
+
+Deploy the updated code and restart the Node process. Bilu sets `summary: "auto"` on each interactive `turn/start`. No global Codex setting is required. This was verified using Codex CLI 0.179.0 against a local test provider. Check the CLI used by the service account with `codex --version`. Its generated `v2/TurnStartParams.ts` should include the summary option. Models and providers can omit summaries. Empty past entries cannot be reconstructed. Only provider-supplied summary text is shown. The existing history limits of 50 steps per reply and 4,000 characters per step apply.
+
 ## Bilu's jokes
 
 Clicking the cat opens an invitation. Accepting it or requesting another joke starts one model call using the selected model and low reasoning effort when available. It consumes the server's Codex quota. Each joke uses a separate ephemeral thread in an empty temporary directory. The app sends a fixed writing prompt with a random topic, without the active transcript, draft or attachments. Closing the bubble hides the result. A request already sent can still consume quota.
@@ -61,7 +65,7 @@ Select text and click **引用追问** to attach one excerpt to the composer. Th
 
 At startup the server checks the installed CLI's experimental JSON schemas for `additionalContext` on both `turn/start` and `turn/steer`. When supported, it opts into the experimental API, sends the excerpt as untrusted context and clears the active context set on the next unquoted input. Earlier messages remain in history. This passes the selected text itself, without a lookup by message ID. With other CLI versions or an unavailable schema, the server includes a labeled blockquote in the prompt.
 
-Drafts, attachment references and reading positions are held in this browser's local storage under the Web account and conversation IDs. Clear site data to remove them on a shared device. Bookmarks live in SQLite and disappear when the source conversation is deleted. Search results include an excerpt and jump to the first matching message when opened.
+Drafts, attachment references and reading positions are held in this browser's local storage under the Web account and conversation IDs. Clear site data to remove them on a shared device. The bookmark UI is retired. Existing bookmarks remain in SQLite until their source conversation is deleted. Search results include an excerpt and jump to the first matching message when opened.
 
 Generated deliverables can be placed in the assigned per-turn directory under `.data/outputs`. The server copies up to five regular files of at most 20 MB each into the account's uploads when the turn finishes. The original files and the preview copies take disk space. No arbitrary path from a message is served. Preview accepts code blocks and uploads, with a 2 MB limit on text file previews. HTML and Markdown use a sandboxed static preview with scripts and remote assets disabled.
 
@@ -73,7 +77,7 @@ When a Word .docx is attached, the Web client can follow changes to its server-a
 
 For code, **跟随修改** displays the latest aggregate Codex patch or successful file-change items when no aggregate is available. Shell writes without patch events cannot be reconstructed automatically. Patch previews are capped at 300,000 characters and 100 entries. Wide screens open the pane automatically when available. On smaller screens use the button. **回放** animates the current comparison in document order. Wheel or touch scrolling stops playback.
 
-Editing or regenerating starts a new text branch before the original question. Regeneration resubmits the question, its attachments and any follow-ups and can consume quota. Markdown export includes messages and attachment names. Per-turn reports use elapsed server time through completion including waits, unique tool calls, and reported tokens. Cached inputs are part of input, reasoning tokens are part of output. Cache hit rate is cached input divided by total input. Missing measurements appear as dashes.
+Editing or regenerating starts a new text branch before the original question. Regeneration resubmits the question, its attachments and any follow-ups and can consume quota. The reply toolbar provides copy, single-answer sharing and a more menu. Public links are created only after confirming the text preview. Reopen the share dialog to revoke a link. Separate conversation links remain in the sidebar. Deleting a conversation revokes its links. Use **更多 → 执行报告** for details. Per-turn reports use elapsed server time through completion including waits, unique tool calls, and reported tokens. Cached inputs are part of input, reasoning tokens are part of output. Cache hit rate is cached input divided by total input. Missing measurements appear as dashes.
 
 ## Workspace and usage
 

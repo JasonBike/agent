@@ -95,7 +95,6 @@
       <div class="top-left">
         <button class="tool-button" id="open-sidebar" aria-label="打开侧栏" title="打开侧栏" aria-controls="sidebar"><i class="icon-panel-left-open" aria-hidden="true"></i></button>
         <span id="chat-title">新对话</span>
-        <button type="button" id="export-chat" class="tool-button" aria-label="导出对话 Markdown" title="导出对话 Markdown" hidden><i class="icon-file-down"></i></button>
         <button type="button" class="index-trigger" id="index-trigger" aria-label="问题索引" title="问题索引" aria-expanded="false" aria-controls="question-panel" hidden>
           <i class="icon-list-ordered" aria-hidden="true"></i><span>问题索引</span>
         </button>
@@ -173,8 +172,8 @@
         </div>
       </div>
       <div class="composer-area">
-        <button class="new-content" id="new-content" type="button" aria-label="有新内容，跳到最新消息" hidden>
-          有新内容 <i class="icon-arrow-down" aria-hidden="true"></i>
+        <button class="new-content" id="new-content" type="button" aria-controls="chat-scroll" title="跳到最新消息" hidden>
+          <span aria-live="polite">有新内容</span><i class="icon-arrow-down" aria-hidden="true"></i>
         </button>
         <form class="composer" id="form">
           <div class="quote-card" id="draft-quote" hidden>
@@ -272,10 +271,6 @@
             <button id="library-more" class="history-more" hidden>加载更多</button>
           </div>
         </details>
-        <details class="space-card archive-directory" id="favorites">
-          <summary><i class="icon-bookmark"></i>收藏的回答<i class="icon-chevron-down"></i></summary>
-          <div id="favorite-list"></div>
-        </details>
         <details class="space-card archive-directory" id="archive-directory">
           <summary><i class="icon-archive" aria-hidden="true"></i>归档目录<i class="icon-chevron-down" aria-hidden="true"></i></summary>
           <div class="archive-contents">
@@ -364,6 +359,22 @@
   </div>
 </div>
 <p id="history-action-status" class="history-action-status" role="status" hidden></p>
+<dialog class="conversation-dialog" id="reply-share" aria-labelledby="reply-share-title">
+  <h2 id="reply-share-title">分享这一条回答</h2>
+  <p>任何拿到链接的人都能看到以下文字。提问、其他消息和附件不会一同分享。</p>
+  <div id="reply-share-preview" tabindex="0"></div>
+  <input aria-label="回答的公开链接" id="reply-share-url" readonly hidden>
+  <p id="reply-share-status" role="status"></p>
+  <footer>
+    <button id="reply-share-close" type="button">取消</button>
+    <button id="reply-unshare" type="button" hidden>撤销链接</button>
+    <button id="reply-share-confirm" type="button" disabled>生成公开链接</button>
+  </footer>
+</dialog>
+<dialog class="conversation-dialog" id="turn-dialog" aria-labelledby="turn-dialog-title">
+  <header><h2 id="turn-dialog-title">执行报告</h2><button class="tool-button" type="button" aria-label="关闭报告"><i class="icon-x"></i></button></header>
+  <div class="turn-report"></div>
+</dialog>
 <dialog class="theme-dialog" id="theme-dialog" aria-labelledby="theme-heading">
   <header>
     <h2 id="theme-heading">切换皮肤</h2>
@@ -439,7 +450,7 @@
     </section>
     <div class="answer"></div>
     <div class="approval-slot" aria-live="polite"></div>
-    <footer class="message-footer"><span class="message-meta"></span></footer>
+    <footer class="message-footer"><span class="message-meta" hidden></span></footer>
   </article>
 </template>
 <script src="/vendor/diff.min.js"></script>
