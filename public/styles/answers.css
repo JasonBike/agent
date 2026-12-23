@@ -1,15 +1,16 @@
-.answer { font-size: 16px; line-height: 1.85; overflow-wrap: anywhere; color: var(--ink); }
+.answer { font-size: 16px; line-height: 1.7; overflow-wrap: anywhere; color: var(--ink); }
 .answer:empty { display: none; }
 .answer.answer-plain { white-space: pre-wrap; }
 .answer > :first-child { margin-top: 0; }
 .answer > :last-child { margin-bottom: 0; }
-.answer p { margin: 0 0 15px; }
-.answer :is(h1,h2,h3,h4) { color: var(--ink); line-height: 1.45; margin: 23px 0 10px; }
+.answer p { margin: 0 0 11px; }
+.answer :is(h1,h2,h3,h4) { color: var(--ink); line-height: 1.45; margin: 19px 0 8px; }
 .answer h1 { font-size: 1.52em; }
 .answer h2 { font-size: 1.32em; }
 .answer h3 { font-size: 1.1em; }
-.answer :is(ol,ul) { padding-left: 1.5em; margin: 9px 0 16px; }
-.answer li { padding-left: 3px; margin: 4px 0; }
+.answer :is(ol,ul) { padding-left: 1.5em; margin: 7px 0 12px; }
+.answer li { padding-left: 3px; margin: 2px 0; }
+.answer li > :is(ol,ul) { margin-block: 3px; }
 .answer li > p { margin: 0; }
 .answer a { color: var(--accent-ink); text-decoration-color: var(--focus); text-underline-offset: 3px; }
 .answer blockquote { margin: 14px 0; padding: 3px 0 3px 15px; border-left: 3px solid var(--emphasis); color: var(--secondary); }

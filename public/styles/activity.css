@@ -6,10 +6,10 @@
   --activity-surface: #f8f9fb;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 7px;
-  margin: 0 0 14px;
+  gap: 5px;
+  margin: 0 0 10px;
   font: 400 15px/1.55 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  letter-spacing: .055em;
+  letter-spacing: .015em;
   color: var(--activity-ink);
 }
 :root[data-theme="garden"] .activity {
@@ -33,7 +33,7 @@
   min-width: 0;
   max-width: 100%;
 }
-.activity-header { width: fit-content; padding: 2px 0; gap: 10px; letter-spacing: inherit; font-weight: 400; text-align: left; }
+.activity-header { width: fit-content; padding: 2px 0; letter-spacing: inherit; font-weight: 400; text-align: left; }
 .activity-title { min-width: 0; }
 @container (max-width: 380px) {
   .activity-prefix { display: none; }
@@ -46,7 +46,7 @@
   font-size: inherit;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  letter-spacing: .025em;
+  letter-spacing: normal;
   color: var(--activity-subtle);
 }
 .activity-count:empty, .activity-duration:empty, .step-duration:empty { display: none; }
@@ -67,9 +67,9 @@
 }
 .activity-list { min-width: 0; }
 .activity-list:empty { display: none; }
-.activity:has(.activity-list:not([hidden], :empty)) { margin-bottom: 20px; }
+.activity:has(.activity-list:not([hidden], :empty)) { margin-bottom: 15px; }
 .activity-header[aria-expanded="false"] ~ .activity-list .step:not(.current-step) { display: none; }
-.step summary { width: fit-content; gap: 9px; padding: 5px 0; line-height: 1.6; }
+.step summary { width: fit-content; gap: 7px; padding: 5px 0; line-height: 1.5; }
 .step summary:hover { color: var(--secondary); }
 .step summary > i:not(.icon-chevron-right) { font-size: 16px; flex: none; }
 .step-duration { color: inherit; }
@@ -88,7 +88,7 @@
   display: inline-block;
   width: 7px;
   height: 7px;
-  margin-left: 10px;
+  margin-left: 8px;
   vertical-align: .15em;
   border-radius: 50%;
   background: var(--activity-pulse);
@@ -108,7 +108,7 @@
   border-radius: 10px;
 }
 .step-content {
-  margin: 4px 0 8px 25px;
+  margin: 3px 0 6px 21px;
   padding: 10px 16px;
   background: var(--activity-surface);
   border: 0;
@@ -117,5 +117,5 @@
   letter-spacing: normal;
   line-height: 1.65;
 }
-.step-thinking .step-content { font: inherit; line-height: 1.7; letter-spacing: .015em; }
+.step-thinking .step-content { font: inherit; line-height: 1.6; letter-spacing: normal; }
 .step[open] .step-content { animation: appear .16s ease-out; }

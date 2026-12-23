@@ -46,10 +46,10 @@
   :is(.message, .reply-turn):not(:last-child) { margin-bottom: 27px; }
   .message.assistant { padding-left: 41px; }
   .message-heading > :is(img, bilu-cat) { width: 33px; height: 33px; }
-  .activity { font-size: 14px; gap: 5px; letter-spacing: .04em; }
+  .activity { font-size: 14px; }
   .activity-header { gap: 7px; }
-  .step summary { gap: 7px; padding: 7px 0; }
-  .step-content { margin-left: 21px; padding: 9px 12px; }
+  .step summary { padding: 7px 0; }
+  .step-content { padding: 9px 12px; }
   .user-message-card { max-width: 91%; }
   .composer-area { padding: 7px 13px max(14px, env(safe-area-inset-bottom)); }
   .composer { padding: 13px 10px 10px; border-radius: 20px; }
