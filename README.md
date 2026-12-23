@@ -35,6 +35,12 @@ Threads use the read-only sandbox with on-request approvals. Codex pauses before
 
 If the installation uses an API key, configure CODEX_API_KEY in the server process environment. For local ChatGPT-account use, authenticate Codex CLI on the host first. Keep credentials out of source files.
 
+### Clarifications and forms
+
+Interactive Web threads request `features.default_mode_request_user_input` in the start/resume configuration. This development feature was tested with Codex CLI 0.179.0. The app leaves the global Codex configuration and shared login unchanged. It asks the model to clarify consequential ambiguity, conflicting requirements, changes of plan and obvious risks before acting, and to handle routine fixes independently. The choice to ask depends on the model. If structured questions are unavailable, the instructions call for a text question.
+
+The chat handles `item/tool/requestUserInput` and standard MCP form elicitations. The timer counts elapsed waiting time. Skipping sends an empty Codex answer map or declines the MCP form. A question never grants shell or file permissions. Action approvals remain separate. Unsubmitted non-secret answers survive switching chats in the current page only. Reloading can restore an outstanding request without the draft. Submitted answers go to the requesting tool or model and may be retained by it. URL flows, user verification and extended MCP forms are outside this implementation.
+
 ## Model selection
 
 The model and reasoning effort selectors use the values returned by the signed-in Codex app-server, instead of a hard-coded model catalog. A selected model and effort are passed with each new turn.

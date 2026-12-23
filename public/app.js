@@ -1,3 +1,4 @@
+import { createApprovalCard, clearQuestionDrafts } from './questions.js';
 import { followFiles } from './review.js';
 import { installLibrary } from './library.js';
 import { preview, closePreview } from './preview.js';
@@ -1482,6 +1483,7 @@ $('#logout').addEventListener('click', async () => {
   workspaceRequest?.abort();
   workspaceStats = null;
   library.clear();
+  clearQuestionDrafts();
   drafts.clear();
   setDraftQuote(null);
   input.value = '';
@@ -1757,7 +1759,7 @@ function setActivity(view, text, running = true) {
   const current = $('.activity-current', view.activity);
   const waiting = text === '需要你选择';
   current.hidden = running ? view.writing || view.activeSteps.size > 0 || text === '正在继续'
-    : text === '已完成' || text === '正在保存回复';
+    : view.approvals.size > 0 || text === '已完成' || text === '正在保存回复';
   $('.activity-label', current).textContent = text;
   view.activity.classList.toggle('running', running && !view.writing);
   view.activity.classList.toggle('waiting', waiting);
@@ -1950,17 +1952,18 @@ function renderMessageParts(view) {
 function collapseApproval(view, requestId, decision) {
   const card = view.approvals.get(requestId);
   if (!card) return;
+  card.dispose(false);
   view.approvals.delete(requestId);
   updateControls();
-  const state = { accept: '已允许', acceptForSession: '本次会话已允许', decline: '已拒绝', cancel: '已取消' };
+  const state = { accept: '已允许', acceptForSession: '本次会话已允许', decline: '已拒绝', cancel: '已取消', submit: '已提交', skip: '已跳过' };
   const result = document.createElement('details');
   result.className = 'approval-result';
   const summary = document.createElement('summary');
-  const allowed = decision === 'accept' || decision === 'acceptForSession';
+  const allowed = decision === 'accept' || decision === 'acceptForSession' || decision === 'submit';
   const label = document.createElement('span');
   label.textContent = state[decision] || '已结束';
   const reason = document.createElement('span');
-  reason.textContent = $('.approval-summary', card).textContent;
+  reason.textContent = card.summaryText;
   summary.append(makeIcon(allowed ? 'check' : 'minus'), label, reason, makeIcon('chevron-down'));
   const detail = document.createElement('p');
   detail.className = 'approval-detail';
@@ -1973,55 +1976,29 @@ function collapseApproval(view, requestId, decision) {
 }
 
 function showApproval(view, approval) {
-  const { requestId, method, params = {} } = approval;
+  const { requestId } = approval;
   if (view.approvals.has(requestId)) return;
-  const card = document.createElement('section'); card.className = 'plan-card approval-card';
-  const isFile = method === 'item/fileChange/requestApproval';
-  const isPermissions = method === 'item/permissions/requestApproval';
-  const title = isFile ? '准备更新文件' : isPermissions ? '需要访问更多内容' : '准备进行一项操作';
-  const permissionDetails = [];
-  const fileSystem = params.permissions?.fileSystem;
-  for (const entry of fileSystem?.entries || []) {
-    const target = entry.path?.path || entry.path?.pattern || entry.path?.value?.kind || '相关内容';
-    permissionDetails.push(`${entry.access === 'write' ? '修改' : entry.access === 'read' ? '查看' : '访问'}：${target}`);
-  }
-  for (const target of fileSystem?.write || []) permissionDetails.push(`修改：${target}`);
-  for (const target of fileSystem?.read || []) permissionDetails.push(`查看：${target}`);
-  if (params.permissions?.network?.enabled) permissionDetails.push('访问网络');
-  const detail = [params.command && `操作内容：${params.command}`, params.cwd && `位置：${params.cwd}`, params.grantRoot && `涉及位置：${params.grantRoot}`, ...permissionDetails].filter(Boolean).join('\n');
-  const decisions = Array.isArray(params.availableDecisions) ? params.availableDecisions : [];
-  const approvedDecision = isPermissions ? 'accept' : decisions.includes('accept') ? 'accept' : decisions.includes('acceptForSession') ? 'acceptForSession' : 'accept';
-  const rejectedDecision = decisions.includes('decline') ? 'decline' : decisions.includes('cancel') ? 'cancel' : 'decline';
-  const rejectedLabel = rejectedDecision === 'cancel' ? '停止任务' : '暂不';
-  const acceptedLabel = approvedDecision === 'acceptForSession' ? '记住此选择' : isPermissions ? '允许这次' : '继续';
-  setActivity(view, '需要你选择', false);
-  card.innerHTML = `<div class="plan-head">${title}<span>${isPermissions ? '仅对当前任务有效' : '选择如何继续'}</span></div><div class="plan-main"><p class="approval-summary"></p>${detail ? '<details class="approval-expand"><summary>查看操作内容</summary><p class="approval-detail"></p></details>' : ''}<div class="plan-actions"><button class="primary" type="button">${acceptedLabel}</button><button type="button">${rejectedLabel}</button></div></div>`;
-  $('.approval-summary', card).textContent = params.reason || (isFile ? '将应用本次生成的文件修改。' : isPermissions ? '此操作需要访问当前任务之外的内容。' : '即将执行一项操作。');
-  if (detail) $('.approval-detail', card).textContent = detail;
-  view.approvals.set(requestId, card);
-  updateControls();
-  $('.approval-slot', view.row).append(card);
-  signalNewContent();
-  const buttons = card.querySelectorAll('button');
-  async function decide(decision) {
-    if (buttons[0].disabled || !view.approvals.has(requestId)) return;
-    buttons.forEach(button => { button.disabled = true; });
-    try {
-      const response = await fetch('/api/approval', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ requestId, decision }),
-      });
-      if (response.status === 410) return collapseApproval(view, requestId);
-      if (!response.ok) throw new Error('暂时无法保存你的选择，请重试。');
-      collapseApproval(view, requestId, decision);
-    } catch {
-      if (!view.approvals.has(requestId)) return;
-      buttons.forEach(button => { button.disabled = false; });
-      $('.plan-head span', card).textContent = '暂时无法保存你的选择，请重试。';
+  async function decide(decision, values) {
+    if (view !== activeReply || !view.approvals.has(requestId)) return;
+    const response = await fetch('/api/approval', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ requestId, decision, values }),
+    });
+    if (response.status === 410) return collapseApproval(view, requestId);
+    if (!response.ok) {
+      const result = await response.json().catch(()=>({}));
+      throw new Error(result.error || '提交失败，请重试。');
     }
+    collapseApproval(view, requestId, decision);
   }
-  buttons[0].onclick = () => decide(approvedDecision);
-  buttons[1].onclick = () => decide(rejectedDecision);
+  const card = createApprovalCard(approval, decide, () => {
+    if (view === activeReply) $('#stop').click();
+  });
+  view.approvals.set(requestId, card);
+  $('.approval-slot', view.row).append(card);
+  setActivity(view, '需要你选择', false);
+  updateControls();
+  signalNewContent();
 }
 async function runCodex(view, prompt, attachments, quote) {
   setActivity(view, '正在准备');
@@ -2279,7 +2256,10 @@ function releaseReply(view) {
   view.playback.dispose();
   view.follow?.remove();
   setCatPose(view, 'idle');
-  for (const card of view.approvals.values()) card.remove();
+  for (const card of view.approvals.values()) {
+    card.dispose(!view.savedRevision && Boolean(view.turn));
+    card.remove();
+  }
   view.approvals.clear();
   updateControls();
 }

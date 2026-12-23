@@ -13,6 +13,7 @@ import { pipeline } from 'node:stream/promises';
 import hljs from 'highlight.js';
 import { openHistoryStore } from './history-store.js';
 import { openHistoryWriter } from './history-writer.js';
+import { questionMethod, elicitationMethod, questionFields, questionResponse } from './public/confirmation.js';
 import { activityStep } from './public/activity.js';
 import { createJokeGenerator } from './jokes.js';
 
@@ -41,6 +42,8 @@ const staticFiles = {
   '/tools.js': ['tools.js', 'text/javascript; charset=utf-8'],
   '/preview.js': ['preview.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/confirmation.js': ['confirmation.js', 'text/javascript; charset=utf-8'],
+  '/questions.js': ['questions.js', 'text/javascript; charset=utf-8'],
   '/activity.js': ['activity.js', 'text/javascript; charset=utf-8'],
   '/question-index.js': ['question-index.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
@@ -287,6 +290,16 @@ async function endThreadStream(threadId, status, error, readTitle = false) {
   }
 }
 
+const approvalMethods = new Set([
+  'item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval',
+  questionMethod, elicitationMethod,
+]);
+
+function clientRequest(approval) {
+  const { webId, method, params, startedAt } = approval;
+  return { type:'approval', requestId:webId, method, params, startedAt };
+}
+
 function approvalRequest(message) {
   const { id, method, params } = message;
   const threadId = params?.threadId;
@@ -294,17 +307,24 @@ function approvalRequest(message) {
     writeRpc({ id, error: { code: -32600, message: 'Invalid approval request' } });
     return;
   }
-  if (!['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval'].includes(method)) {
-    writeRpc({ id, error: { code: -32601, message: `Unsupported approval request: ${method}` } });
+  const session = sessions.get(threadId);
+  if (!session?.busy || (params.turnId && session.turnId && params.turnId !== session.turnId)) {
+    writeRpc({ id, error: { code: -32600, message: 'Inactive turn' } });
     return;
   }
-  pendingApprovals.set(String(id), { id, method, params });
-  sendToThread(threadId, { type: 'approval', requestId: id, method, params });
+  try { questionFields(method, params); }
+  catch (error) {
+    writeRpc({ id, error: { code: -32602, message:error.message } });
+    return;
+  }
+  const approval = { id, webId:randomUUID(), method, params, startedAt:Date.now() };
+  pendingApprovals.set(approval.webId, approval);
+  sendToThread(threadId, clientRequest(approval));
 }
 
 function resolveApproval(approval, decision) {
-  pendingApprovals.delete(String(approval.id));
-  sendToThread(approval.params.threadId, { type: 'approval-resolved', requestId: approval.id, decision });
+  pendingApprovals.delete(approval.webId);
+  sendToThread(approval.params.threadId, { type: 'approval-resolved', requestId: approval.webId, decision });
 }
 
 function handleAppServerMessage(message) {
@@ -321,7 +341,7 @@ function handleAppServerMessage(message) {
       writeRpc({ id: message.id, error: { code: -32601, message: 'Tools unavailable for jokes' } });
       return;
     }
-    if (message.method.endsWith('/requestApproval')) approvalRequest(message);
+    if (approvalMethods.has(message.method)) approvalRequest(message);
     else writeRpc({ id: message.id, error: { code: -32601, message: 'Unsupported client request' } });
     return;
   }
@@ -330,8 +350,8 @@ function handleAppServerMessage(message) {
   if (!threadId) return;
   if (jokeGenerator.handle(threadId, message.method, message.params)) return;
   if (message.method === 'serverRequest/resolved') {
-    const approval = pendingApprovals.get(String(message.params.requestId));
-    if (approval?.params.threadId === threadId) resolveApproval(approval);
+    const request = [...pendingApprovals.values()].find(a => a.params.threadId === threadId && a.id === message.params.requestId);
+    if (request) resolveApproval(request);
     return;
   }
   if (message.method === 'turn/diff/updated') {
@@ -770,7 +790,7 @@ function reconnectHistoryTurn(response, user, conversationId) {
   } else if (threadId) {
     for (const approval of pendingApprovals.values()) {
       if (approval.params.threadId === threadId) {
-        writeStreamEvent(response, { type: 'approval', requestId: approval.id, method: approval.method, params: approval.params });
+        writeStreamEvent(response, clientRequest(approval));
       }
     }
   }
@@ -1018,6 +1038,16 @@ async function handleJoke(request, response, user) {
   }
 }
 
+// Apply only to this app's interactive threads, including resumed conversations.
+const clarificationPolicy = {
+  config: { 'features.default_mode_request_user_input': true },
+  developerInstructions: [
+    '对用户任务，先通过已有信息和只读检查排除能自行解决的问题。小问题自行修复并验证。',
+    '如果需求仍有影响结果的歧义、发现冲突、需要改变已约定的方案，或有明显风险，在相关操作前先征求用户确认。说明发现、影响和建议，使用 request_user_input 提出具体问题，合并相关问题并给出简短选项。',
+    '等待明确回复再执行依赖该决定的工作。用户跳过、未回答或工具不可用时不得推定同意。无法调用提问工具时直接用文字提问并暂停相关操作。保留独立的命令、文件及权限审批。',
+  ].join('\n'),
+};
+
 async function handleChat(request, response, user) {
   const { prompt, quote: selection, sessionId, conversationId, revision, action, model: requestedModel, effort: requestedEffort, attachments: requestedFiles = [] } = await readJson(request, 16_000_000);
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) throw new Error('请输入不超过 12000 字的内容');
@@ -1074,11 +1104,11 @@ async function handleChat(request, response, user) {
     if (!run && response.destroyed) return;
     if (!run) openReplyStream(response);
     if (!session.threadId) {
-      const started = await rpc('thread/start', { cwd, model: selectedModel.model || selectedModel.id, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' });
+      const started = await rpc('thread/start', { ...clarificationPolicy, cwd, model: selectedModel.model || selectedModel.id, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' });
       session.threadId = started.thread.id;
       sessions.set(session.threadId, session);
     } else {
-      await rpc('thread/resume', { threadId: session.threadId, cwd, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only', excludeTurns: true });
+      await rpc('thread/resume', { ...clarificationPolicy, threadId: session.threadId, cwd, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only', excludeTurns: true });
     }
 
     const threadId = session.threadId;
@@ -1309,7 +1339,7 @@ function serveSharedConversation(response, token) {
 }
 
 async function handleApproval(request, response, user) {
-  const { requestId, decision } = await readJson(request);
+  const { requestId, decision, values } = await readJson(request, 256_000);
   const approval = pendingApprovals.get(String(requestId));
   if (!approval) {
     response.writeHead(410, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1318,7 +1348,9 @@ async function handleApproval(request, response, user) {
   }
   if (sessions.get(approval.params.threadId)?.ownerId !== user.id) throw new Error('审批请求属于其他账户');
   let result;
-  if (approval.method === 'item/permissions/requestApproval') {
+  if (approval.method === questionMethod || approval.method === elicitationMethod) {
+    result = questionResponse(approval.method, approval.params, decision, values);
+  } else if (approval.method === 'item/permissions/requestApproval') {
     if (!['accept', 'decline'].includes(decision)) throw new Error('无效的权限决定');
     result = { permissions: decision === 'accept' ? approval.params.permissions : {}, scope: 'turn' };
   } else {
