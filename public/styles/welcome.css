@@ -1,30 +1,8 @@
-/* New conversations */
-.main:has(.chat-view:not([hidden]) .welcome:not(.hidden)) {
-  background: var(--sky);
-}
-.chat-view:has(.welcome:not(.hidden))::before {
-  /* Keep the illustration below the composer on shorter, wider screens. */
-  background-position: center calc(100% + clamp(0px, 29cqw - 48dvh + 70px, 3.5cqw));
-  mask-image: linear-gradient(to top, black 0 min(42dvh, 45cqw), transparent min(84dvh, 66cqw));
-}
-.main:has(.welcome:not(.hidden)) #chat-title { display: none; }
 .chat-view { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .transcript-area { position: relative; display: flex; flex: 1; min-height: 0; }
 .chat-scroll { flex: 1; overflow: auto; min-width: 0; outline: none; overscroll-behavior-y: contain; }
 .conversation, .composer { width: min(100%, var(--reading-width)); margin-inline: auto; }
 .chat-scroll { padding-inline: var(--gutter); }
-.chat-view:has(.welcome:not(.hidden)) {
-  padding-top: clamp(10px, calc(23dvh - 162px), 138px);
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-:root[data-theme="mint"] .chat-view:has(.welcome:not(.hidden)) {
-  padding-top: clamp(16px, calc(44dvh - 240px), 320px);
-}
-.chat-view:has(.welcome:not(.hidden)) .transcript-area { flex: none; }
-.chat-view:has(.welcome:not(.hidden)) .chat-scroll { overflow: visible; }
-.welcome { text-align: center; margin: 0 auto 24px; }
-.welcome .bilu-helper { --cat-size: 132px; min-height: var(--cat-size); margin-bottom: 6px; }
 .welcome-mascot {
   display: block;
   width: var(--cat-size);
@@ -33,7 +11,6 @@
   border-radius: 42%;
   touch-action: manipulation;
 }
-.welcome h1 { font-weight: 680; color: var(--ink); letter-spacing: .01em; line-height: 1.35; font-size: clamp(26px, 2.35vw, 36px); }
 
 /* The same cat moves from the welcome screen to the chat's free margin. */
 .bilu-helper { display: flex; align-items: center; gap: 10px; position: relative; width: fit-content; margin-inline: auto; text-align: left; }
@@ -63,8 +40,6 @@
   border-width: 0 0 1px 1px;
   pointer-events: none;
 }
-.welcome .helper-bubble { left: calc(100% + 6px); top: 50%; translate: 0 -50%; }
-.welcome .helper-bubble::before { top: calc(50% - 7px); left: -7px; transform: rotate(45deg); }
 .helper-bubble:has(#helper-story[hidden]) { width: 212px; padding: 0; }
 #helper-invite { width: 100%; padding: 13px 28px 12px 15px; text-align: left; text-wrap: balance; border-radius: inherit; font-weight: 560; }
 #helper-invite small { display: block; margin-top: 3px; color: var(--muted); font-weight: 400; font-size: 12px; }
@@ -126,20 +101,4 @@
   #helper-dock .helper-bubble:has(#helper-invite[hidden]) { padding: 16px 10px 10px; font-size: 13px; }
   #helper-dock #helper-close { top: 0; right: 0; }
   #helper-dock #joke-setup { padding-right: 10px; }
-}
-@container (max-width: 775px) {
-  .welcome .bilu-helper:has(.helper-bubble:not([hidden])) .welcome-mascot { width: clamp(62px, 20cqw, 100px); flex: none; }
-  .welcome .helper-bubble { position: relative; top: auto; left: auto; translate: none; max-width: calc(100cqw - 125px); }
-}
-@media (max-height: 780px) {
-  .welcome .helper-bubble:has(#helper-story:not([hidden])) { position: relative; left: auto; top: auto; translate: none; }
-}
-.chat-view:has(.welcome:not(.hidden)) .composer-area { padding-top: 0; }
-.chat-view:has(.welcome:not(.hidden)) .composer {
-  width: min(70cqw, var(--reading-width));
-  border-radius: 27px;
-  box-shadow: 0 18px 50px var(--shadow-tint), 0 2px 8px var(--shadow-tint);
-}
-@container (max-width: 860px) {
-  .chat-view:has(.welcome:not(.hidden)) .composer { width: 100%; }
 }

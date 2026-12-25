@@ -15,6 +15,12 @@ Open http://127.0.0.1:4173/. Node serves the page, assets, APIs, uploads, and li
 
 For a container or a LAN deployment, set `BIND_HOST=0.0.0.0` and set `APP_ORIGIN` to the exact browser-facing origin, including the scheme and a non-default port, for example `http://192.168.1.10:4173`. Publish TCP 4173 for the app. `PORT` overrides the default port when needed. Load these settings into the process environment before running `npm start`.
 
+## Home and navigation
+
+**首页** starts a fresh draft. Conversations fill the window with a single toolbar. The history sidebar starts collapsed unless you previously chose to keep it open. The cards prioritize pending work, recent conversations and the latest file. Cards marked **灵感** insert editable suggestions and never send a message. Use **对话** for history, **文件** for the library, and the profile initial for **我的空间**. The sun or moon switches the scene. The plain mint theme remains available in preferences.
+
+**文件** opens `/workspace?view=files`. Desktop previews share the window with the conversation or file list. Narrow layouts switch between views. For uploaded Markdown and plain text, the pencil edits an in-memory copy. Download the copy before reloading or logging out. The original file remains unchanged.
+
 ## How it works
 
 The Node server starts the official codex app-server over stdio and speaks its JSON-RPC protocol. The browser sends a prompt to the local server. App-server creates or resumes a Codex thread, streams thread events through Server-Sent Events, and can send command or file-change approval requests to the browser. Approve and Reject send the corresponding JSON-RPC response back to the pending app-server request. Conversation titles are read from Codex thread metadata and follow app-server name updates.

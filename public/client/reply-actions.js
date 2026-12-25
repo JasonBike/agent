@@ -67,7 +67,7 @@ export function createReplyActions({
       }
       actions.push([summary ? '接续总结' : '创建分支', 'git-branch', () => startBranch(row, summary)]);
       if (!record.inherited && (record.usage || record.durationMs != null || record.toolCount != null)) {
-        actions.push(['执行报告', 'chart-no-axes-column', () => openReport(record)]);
+        actions.push(['执行报告', 'chart-no-axes-column', () => openReport(record, row)]);
       }
       showActionMenu(more, [actions]);
     });
@@ -167,9 +167,10 @@ export function createReplyActions({
     }
   }
 
-  function openReport(record) {
+  function openReport(record, row) {
     const usage = record.usage;
-    const dialog = $('#turn-dialog');
+    $('.inline-report')?.remove();
+    const dialog = $('#report-template').content.firstElementChild.cloneNode(true);
     const report = $('.turn-report', dialog);
     const head = document.createElement('p');
     const status =
@@ -205,8 +206,17 @@ export function createReplyActions({
       list.append(term, amount);
     }
     report.replaceChildren(head, list);
-    $('button', dialog).onclick = () => dialog.close();
-    dialog.showModal();
+    const close = $('button', dialog);
+    close.onclick = () => {
+      dialog.remove();
+      $('[data-conversation-menu]', row)?.focus({ preventScroll: true });
+    };
+    dialog.onkeydown = (event) => {
+      if (event.key === 'Escape') close.click();
+    };
+    row.append(dialog);
+    close.focus({ preventScroll: true });
+    dialog.scrollIntoView({ block: 'nearest' });
   }
 
   async function rewriteQuestion(row, regenerate) {

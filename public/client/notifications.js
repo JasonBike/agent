@@ -2,7 +2,7 @@ import { session, pendingStarts } from './state.js';
 import { $ } from './dom.js';
 import { notifyCat } from '../tools.js';
 
-export function createNotifications({ commands: { openConversation } }) {
+export function createNotifications({ commands: { openConversation, updateNotes } }) {
   let statusTimer;
 
   let statusRequest;
@@ -98,6 +98,7 @@ export function createNotifications({ commands: { openConversation } }) {
           notifyCat('后台对话需要你确认', () => openConversation(id), 'waiting');
       }
       session.backgroundReplies = next;
+      updateNotes();
       for (const row of document.querySelectorAll('#history .history-row')) updateHistoryStatus(row);
     } catch (error) {
       if (!request.signal.aborted) console.warn('无法获取后台回复状态', error);

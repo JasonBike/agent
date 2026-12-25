@@ -1,5 +1,5 @@
 import { navigationBlocked, session, pendingStarts } from './state.js';
-import { workspaceView, messages, $, archiveDirectory, compactLayout, input } from './dom.js';
+import { workspaceView, messages, syncPage, $, archiveDirectory, compactLayout, input } from './dom.js';
 import { locate, notifyCat } from '../tools.js';
 import { rememberSelection, showHistoryMessage } from './save-queue.js';
 import { closeModelPicker, syncWorkspacePreferences } from './models.js';
@@ -80,18 +80,18 @@ export function createNavigation({
     if (!workspaceView.hidden) showWorkspacePage(false);
     history.renderHistory();
     const view = transcript.renderTranscript(session.activeConversation, preservePosition, result.running);
+    sidebar.closeMobileSidebar();
     composer.restoreDraft();
     const row = locate(messages, position, query);
     if (row) viewport.jumpToQuestion(row);
     else if (jumpToReply) viewport.jumpToAnswer();
     else if (!preservePosition) viewport.restorePosition();
     $('#chat-title').textContent = session.activeConversation.title;
-    sidebar.closeMobileSidebar();
     if (focus && !compactLayout.matches) input.focus({ preventScroll: true });
     if (view) void replies.reconnectReply(view);
   }
 
-  function reset() {
+  function reset({ focus = true } = {}) {
     if (session.uploadingCount || session.historyLoading) return;
     viewport.savePosition();
     if (session.activeConversation) composer.saveDraft();
@@ -110,19 +110,26 @@ export function createNavigation({
     sidebar.closeMobileSidebar();
     $('#hint').textContent = '';
     composer.restoreDraft();
-    input.focus();
+    if (focus) input.focus();
   }
 
-  function showWorkspacePage(visible, { updateHistory = true, focus = false } = {}) {
+  function showWorkspacePage(visible, { updateHistory = true, focus = false, files = false } = {}) {
     if (!session.currentUser) return;
-    const path = visible ? '/workspace' : '/';
-    if (updateHistory && location.pathname !== path) window.history.pushState(null, '', path);
+    const path = visible ? (files ? '/workspace?view=files' : '/workspace') : '/';
+    if (updateHistory && location.pathname + location.search !== path) window.history.pushState(null, '', path);
     if (visible) {
       viewport.savePosition();
       composer.inputHistory.cancel();
     }
     if (visible || !workspaceView.hidden) closePreview();
+    const wasFiles = workspaceView.classList.contains('files-only');
+    workspaceView.classList.toggle('files-only', visible && files);
     workspaceView.hidden = !visible;
+    const heading = files ? '我的文件' : '我的空间';
+    $('#space-heading').textContent = heading;
+    if (visible) $('#archive-preview').hidden = true;
+    if (wasFiles && !files) $('#library').open = false;
+    workspaceView.scrollTop = 0;
     $('#chat-view').hidden = visible;
     viewport.questions.close();
     $('#chat-title').hidden = visible;
@@ -131,19 +138,27 @@ export function createNavigation({
     else nav.removeAttribute('aria-current');
     sidebar.closeMobileSidebar();
     closeModelPicker();
+    syncPage();
     history.renderHistory();
-    document.title = visible ? '我的空间 · 比鲁' : '比鲁';
+    document.title = visible ? heading + ' · 比鲁' : '比鲁';
     if (visible) {
-      syncWorkspacePreferences();
-      composer.library.refresh();
-      void loadWorkspaceSummary();
-      if (archiveDirectory.open) void archive.loadArchivePage();
+      if (files) {
+        cancelWorkspace();
+        archive.cancelArchive();
+        if ($('#library').open) composer.library.refresh();
+        else $('#library').open = true;
+      } else {
+        syncWorkspacePreferences();
+        composer.library.refresh();
+        void loadWorkspaceSummary();
+        if (archiveDirectory.open) void archive.loadArchivePage();
+      }
       if (focus) $('#workspace-title').focus();
     } else {
       cancelWorkspace();
       archive.cancelArchive();
       if (focus) input.focus();
-      if (!session.activeConversation && session.activeConversationId)
+      if (!session.activeConversation && session.activeConversationId && !session.historyLoading)
         void openConversation(session.activeConversationId, { focus });
       else if (
         session.activeConversation &&
@@ -155,12 +170,26 @@ export function createNavigation({
     }
   }
 
+  function showFiles() {
+    if (!session.uploadingCount && !session.historyLoading)
+      showWorkspacePage(true, { files: true, focus: true });
+  }
+
+  function goHome() {
+    if (!navigationBlocked()) reset({ focus: false });
+  }
+
+  $('#sea-files').onclick = showFiles;
+  $('#sea-brand').onclick = $('#sea-home').onclick = goHome;
+  $('#sea-profile').onclick = () => showWorkspacePage(true, { focus: true });
   $('#new-chat').addEventListener('click', reset);
   $('#reset').addEventListener('click', reset);
   $('#nav-home').addEventListener('click', () => showWorkspacePage(true, { focus: true }));
   $('#close-workspace').addEventListener('click', () => showWorkspacePage(false, { focus: true }));
   window.addEventListener('popstate', () =>
-    showWorkspacePage(location.pathname === '/workspace', { updateHistory: false })
+    showWorkspacePage(location.pathname === '/workspace', {
+      updateHistory: false, files: new URLSearchParams(location.search).get('view') === 'files',
+    })
   );
 
   return { showWorkspacePage, openConversation, reset };

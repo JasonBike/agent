@@ -2,6 +2,19 @@ const panel = document.querySelector('#preview');
 const content = panel.querySelector('#preview-body');
 const mode = panel.querySelector('#preview-mode');
 const download = panel.querySelector('a');
+const edit = panel.querySelector('#preview-edit');
+const note = panel.querySelector('#preview-editor-note');
+// Unsaved text copies live only in this page and are dropped on logout.
+const copies = new Map();
+export function clearPreviewCopies() {
+  closePreview();
+  copies.clear();
+}
+function setDownload(url, name) {
+  if (download.href.startsWith('blob:')) URL.revokeObjectURL(download.href);
+  download.href = url;
+  download.download = name;
+}
 let current;
 
 export function closePreview() {
@@ -15,12 +28,14 @@ export function closePreview() {
   content.replaceChildren();
   panel.hidden = true;
   panel.classList.remove('expanded');
-  mode.onclick = null;
+  mode.onclick = edit.onclick = null;
+  edit.hidden = note.hidden = true;
 }
 panel.querySelector('#close-preview').onclick = closePreview;
 panel.querySelector('#expand-preview').onclick = () => panel.classList.toggle('expanded');
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !document.querySelector('dialog[open], :popover-open')) closePreview();
+  if (event.key === 'Escape' && !event.defaultPrevented &&
+      !document.querySelector('dialog[open], :popover-open, #model-popover:not([hidden]), #conversation-menu:not([hidden])')) closePreview();
 });
 
 function table(text, separator) {
@@ -55,7 +70,7 @@ function documentFrame(html) {
   frame.setAttribute('sandbox', '');
   frame.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"
     content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
-    <style>body{font:15px/1.7 system-ui;padding:16px;color:#213732;overflow-wrap:anywhere}pre{white-space:pre-wrap}img{max-width:100%}</style>${template.innerHTML}`;
+    <style>body{font:16px/1.85 system-ui;padding:clamp(8px,4vw,42px);color:#182f43;overflow-wrap:anywhere}h1,h2{font-family:"Songti SC",serif;line-height:1.4}pre{white-space:pre-wrap}img{max-width:100%}</style>${template.innerHTML}`;
   content.append(frame);
 }
 
@@ -111,10 +126,51 @@ export async function preview(name, url, source) {
     }
     if (request !== current) return;
     let raw = false;
+    let editing = false;
+    const editable = Boolean(url) && /^(md|markdown|txt)$/.test(ext);
+    const original = source;
+    function updateDownload() {
+      if (source === original) {
+        copies.delete(url);
+        setDownload(url, name);
+      } else {
+        copies.set(url, source);
+        const copy = new Blob([source], { type: 'text/plain;charset=utf-8' });
+        setDownload(URL.createObjectURL(copy), name.replace(/\.[^.]+$/, '-副本.' + ext));
+      }
+      note.hidden = !editing && source === original;
+    }
+    if (editable) {
+      source = copies.get(url) ?? original;
+      updateDownload();
+      edit.hidden = false;
+      edit.onclick = () => {
+        editing = !editing;
+        paint();
+      };
+    }
     mode.hidden = !/^(html?|md|markdown|csv|tsv|diff|patch)$/.test(ext);
     function paint() {
       content.replaceChildren();
       mode.textContent = raw ? '预览' : '源码';
+      if (editable) {
+        edit.title = edit.ariaLabel = editing ? '完成编辑' : '编辑副本';
+        edit.firstElementChild.className = editing ? 'icon-check' : 'icon-pencil';
+        mode.hidden = editing || ext === 'txt';
+        note.hidden = !editing && source === original;
+        if (editing) {
+          const area = document.createElement('textarea');
+          area.ariaLabel = '编辑文本副本';
+          area.value = source;
+          area.oninput = () => {
+            source = area.value;
+            updateDownload();
+          };
+          content.append(area);
+          area.focus();
+          return;
+        }
+      }
       if (!raw && /^(html?|md|markdown)$/.test(ext)) {
         documentFrame(ext.startsWith('h') ? source : window.markdownit({ html:false }).render(source));
       } else if (!raw && /^(csv|tsv)$/.test(ext)) table(source, ext === 'csv' ? ',' : '\t');

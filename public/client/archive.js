@@ -2,6 +2,7 @@ import { session } from './state.js';
 import { workspaceView, archiveDirectory, $ } from './dom.js';
 import { closeConversationMenu, showHistoryAction } from './menus.js';
 import { withArchivedTranscript, renderMarkdown, attachmentControl } from './markdown.js';
+import { closePreview } from '../preview.js';
 import { locate } from '../tools.js';
 
 export function createArchive({ history, composer }) {
@@ -88,7 +89,10 @@ export function createArchive({ history, composer }) {
         transcript.append(article);
       }
 
-      if (!dialog.open) dialog.showModal();
+      closePreview();
+      dialog.hidden = false;
+      workspaceView.scrollTop = 0;
+      $('#close-archive-preview').focus({ preventScroll: true });
       transcript.scrollTop = 0;
     });
   }
@@ -126,13 +130,19 @@ export function createArchive({ history, composer }) {
     archiveSearchTimer = setTimeout(() => void loadArchivePage(), 200);
   });
   $('#archive-more').onclick = () => void loadArchivePage({ more: true });
-  $('#close-archive-preview').onclick = () => $('#archive-preview').close();
+  $('#close-archive-preview').onclick = () => {
+    closePreview();
+    $('#archive-preview').hidden = true;
+    $('#archive-directory summary').focus();
+  };
 
   function cancelArchive() {
+    $('#archive-preview').hidden = true;
     archiveListRequest?.abort();
     archivePreviewRequest?.abort();
   }
   function clearArchive() {
+    $('#archive-preview').hidden = true;
     archiveListRequest?.abort();
     archivePreviewRequest?.abort();
     clearTimeout(archiveSearchTimer);

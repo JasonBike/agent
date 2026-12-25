@@ -15,7 +15,8 @@
 .file-name small,#library-notice { color:var(--muted); font-size:12px; margin-top:4px; }
 #file-compare { background:var(--wash); padding:6px 12px; font-size:13px; border-radius:10px; margin-top:10px; justify-content:space-between; overflow-wrap:anywhere; }
 .follow-changes { margin-left:12px; font-weight:450; background:var(--tint); padding-block:2px; }
-#turn-dialog header { display:flex; align-items:center; justify-content:space-between; }
+.inline-report { width:min(100%,390px); margin-top:10px; padding:12px 15px; border:1px solid var(--line); border-radius:14px; }
+.inline-report header { display:flex; align-items:center; justify-content:space-between; }
 #reply-share { width:min(480px,calc(100vw - 30px)); }
 #reply-share p { color:var(--secondary); margin-top:10px; font-size:14px; }
 #reply-share-preview { margin-top:15px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; max-height:30dvh; background:var(--base); padding:14px; border-radius:12px; font-size:14px; line-height:1.7; }

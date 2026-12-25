@@ -4,6 +4,7 @@ import { createNotifications } from './client/notifications.js';
 import { createViewport } from './client/viewport.js';
 import { createControls } from './client/controls.js';
 import { createComposer } from './client/composer.js';
+import { createHome } from './client/home.js';
 import { createHistory } from './client/history.js';
 import { createConversationActions } from './client/conversation-actions.js';
 import { createArchive } from './client/archive.js';
@@ -29,6 +30,7 @@ const commands = {
   manageHistory: (...args) => conversationActions.manageHistory(...args),
   openConversationMenu: (...args) => conversationActions.openConversationMenu(...args),
   reset: (...args) => navigation.reset(...args),
+  updateNotes: () => home.update(),
   loadArchivePage: (...args) => archive.loadArchivePage(...args),
   startBranch: (...args) => replyActions.startBranch(...args),
   rewriteQuestion: (...args) => replyActions.rewriteQuestion(...args),
@@ -40,7 +42,8 @@ const notifications = createNotifications({ commands });
 const viewport = createViewport({ notifications });
 const controls = createControls({ notifications });
 const composer = createComposer({ commands, controls });
-const history = createHistory({ commands, notifications });
+const home = createHome({ commands, notifications });
+const history = createHistory({ commands, notifications, home });
 const conversationActions = createConversationActions({ controls, commands, notifications, composer, history });
 const archive = createArchive({ history, composer });
 const sidebar = createSidebar({ commands });
@@ -77,6 +80,7 @@ const navigation = createNavigation({
   replies,
 });
 installAuth({
+  home,
   composer,
   sidebar,
   navigation,

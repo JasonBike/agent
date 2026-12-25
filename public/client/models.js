@@ -122,7 +122,8 @@ function positionPicker() {
   const bottomEdge = (viewport?.height || innerHeight) + topEdge - 24;
   const above = anchor.top - topEdge - 8;
   const below = bottomEdge - anchor.bottom - 8;
-  const openAbove = above >= Math.min(380, modelPopover.scrollHeight) || above >= below;
+  const needed = Math.min(298, modelPopover.scrollHeight);
+  const openAbove = ($('#app').dataset.page !== 'home' && above >= needed) || (below < needed && above >= below);
   const space = openAbove ? above : below;
   modelPopover.style.maxHeight = `${Math.max(0, space)}px`;
   const rect = modelPopover.getBoundingClientRect();

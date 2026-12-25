@@ -1,11 +1,12 @@
 import { session, navigationBlocked } from './state.js';
-import { $, workspaceView, input, makeIcon } from './dom.js';
+import { $, workspaceView, makeIcon } from './dom.js';
 import { closeConversationMenu, historyIconButton } from './menus.js';
 import { pendingHistory } from './save-queue.js';
 
 export function createHistory({
   commands: { openConversation, openArchivedConversation, manageHistory, openConversationMenu },
   notifications,
+  home,
 }) {
   let historyLoadFailed = false;
   let historyListRequest = null;
@@ -49,24 +50,12 @@ export function createHistory({
     }
   }
 
-  async function loadConversationHistory() {
-    const selectedId = workspaceView.hidden ? session.activeConversationId : null;
-    if (selectedId) {
-      await Promise.all([loadHistoryPage(), openConversation(selectedId, { focus: false })]);
-      return;
-    }
-    await loadHistoryPage();
-    if (!workspaceView.hidden || !session.currentUser || session.activeReply) return;
-    if (!session.activeConversationId && (input.value || session.draftQuote || session.selectedAttachments.length))
-      return;
-    const id = session.activeConversationId ?? session.conversations[0]?.id;
-    if (id) await openConversation(id, { focus: false });
-  }
   function renderHistory() {
     closeConversationMenu();
     const history = $('#history');
     history.replaceChildren();
     const query = $('#history-search').value.trim().toLocaleLowerCase();
+    if (!query) home.update(session.conversations);
     let previousGroup;
     for (const conversation of session.conversations) {
       const group = query ? '搜索结果' : conversation.pinned ? '置顶' : '最近对话';
@@ -171,5 +160,5 @@ export function createHistory({
 
     pendingHistory.clear();
   }
-  return { loadHistoryPage, historyRow, renderHistory, loadConversationHistory, clearHistory };
+  return { loadHistoryPage, historyRow, renderHistory, clearHistory };
 }

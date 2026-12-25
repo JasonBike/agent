@@ -9,7 +9,6 @@ const workspaceView = $('#workspace-view');
 const sidebar = $('#sidebar');
 const compactLayout = window.matchMedia('(max-width: 800px)');
 const archiveDirectory = $('#archive-directory');
-const attachmentDialog = $('#attachment-dialog');
 
 const formatCount = new Intl.NumberFormat('zh-CN');
 
@@ -58,7 +57,6 @@ export {
   $,
   archiveDirectory,
   workspaceView,
-  attachmentDialog,
   copyText,
   formatCount,
   scroll,
@@ -70,3 +68,26 @@ export {
   sidebar,
   actionButton,
 };
+
+// Keep the landscape, navigation and work area in sync even when a reply
+// or a restored thread replaces the welcome screen outside the router.
+export function syncPage() {
+  const app = $('#app');
+  const page = sidebar.classList.contains('open') ? 'history'
+    : !workspaceView.hidden ? (workspaceView.classList.contains('files-only') ? 'files' : 'workspace')
+    : $('#welcome').classList.contains('hidden') ? 'chat' : 'home';
+  if (app.dataset.page === page) return;
+  app.dataset.page = page;
+  // In a thread the navigation shares the title row, leaving the full
+  // viewport to the conversation and its optional file pane.
+  const header = $('.sea-header');
+  if (page === 'chat') $('.topbar').append(header);
+  else if (header.parentElement !== app) app.prepend(header);
+  const selected = { home: 'home', history: 'talk', chat: 'talk', files: 'files', workspace: 'profile' }[page];
+  for (const id of ['home', 'talk', 'files', 'profile']) {
+    const button = $('#sea-' + id);
+    if (id === selected) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  app.dispatchEvent(new Event('pagechange'));
+}

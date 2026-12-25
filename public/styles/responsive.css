@@ -12,18 +12,7 @@
   .space-metrics article i { display: none; }
 }
 @media (max-width: 800px) {
-  .sidebar {
-    position: fixed;
-    z-index: 31;
-    inset: 0 auto 0 0;
-    width: min(310px, 85vw);
-    padding-block: max(15px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-bottom));
-    transform: translateX(-100%);
-    transition: transform .22s ease-out, visibility .22s;
-    visibility: hidden;
-  }
-  .sidebar.open { visibility: visible; transform: translateX(0); }
-  .sidebar-scrim { display: block; position: fixed; z-index: 30; inset: 0; background: var(--scrim); }
+  .sidebar:not(.open) { display: none; }
   .topbar { min-height: 58px; padding-inline: 13px; }
   .usage-popover { right: -42px; }
   .history-item { min-height: 43px; }
@@ -31,8 +20,6 @@
   .auth-screen { padding: 134px 18px max(18vw, 50px); }
   .auth-brand { top: 23px; left: 22px; font-size: 21px; }
   .auth-theme { top: 22px; right: 22px; }
-  .topbar .theme-trigger { padding-inline: 8px; }
-  .topbar .theme-trigger span { display: none; }
   .auth-brand img { width: 34px; height: 34px; }
   .auth-card { padding: 37px 27px 23px; border-radius: 26px; }
   .napping-cat { width: 136px; bottom: calc(100% - 18px); }
@@ -40,9 +27,6 @@
   .auth-form { gap: 15px; }
   #auth-subtitle { margin-bottom: 21px; }
   .auth-switch { margin-top: 19px; }
-  .chat-view:has(.welcome:not(.hidden)) { padding-top: clamp(16px, 11dvh, 135px); }
-  .welcome { margin-bottom: 24px; }
-  .welcome .bilu-helper { --cat-size: 112px; }
   :is(.message, .reply-turn):not(:last-child) { margin-bottom: 27px; }
   .message.assistant { padding-left: 41px; }
   .message-heading > :is(img, bilu-cat) { width: 33px; height: 33px; }
@@ -64,14 +48,10 @@
   .space-view select { font-size: 14px; }
 }
 @media (max-width: 540px) {
-  .theme-dialog { padding: 17px; }
-  .theme-options { grid-template-columns: 1fr; gap: 10px; }
-  .theme-options button { display: flex; align-items: center; }
   .theme-preview { width: 35%; border: none; border-right: 1px solid var(--line); }
   .auth-screen {
     padding-bottom: 29vw;
   }
-  .auth-screen::before, .chat-view:has(.welcome:not(.hidden))::before { background-size: 108% auto; }
   .usage-summary { padding-inline: 9px; gap: 8px; font-size: 11px; }
   .usage-summary span:not([hidden]) + span { padding-left: 8px; }
   .usage-summary i:first-child { display: none; }
@@ -86,25 +66,15 @@
   .code-card pre { font-size: 12px; }
   .history-item time { display: none; }
 }
-@media (min-width: 801px) and (max-height: 780px) {
-  .chat-view:has(.welcome:not(.hidden)) { padding-top: 6px; }
-  .welcome .bilu-helper { --cat-size: 92px; }
-  .welcome { margin-bottom: 19px; }
-}
 @media (max-width: 370px) {
   .usage-summary i:last-child, #effort-trigger i.icon-brain { display: none; }
   .picker-trigger { padding: 7px 5px; }
 }
 @media (max-height: 650px) {
-  .chat-view:has(.welcome:not(.hidden)) { padding-top: 3dvh; }
-  .welcome .bilu-helper { --cat-size: 76px; }
-  .welcome #helper-invite { padding-block: 8px; }
-  .welcome { margin-bottom: 16px; }
   .auth-screen { padding-top: 94px; padding-bottom: 20px; }
   .napping-cat { width: 110px; bottom: calc(100% - 15px); }
 }
 @media (max-height: 500px) {
-  .welcome { display: none; }
   .helper-bubble { max-height: calc(100dvh - 125px); overflow-y: auto; }
   @container (max-width: 1049px) {
     #helper-dock .helper-bubble { right: 56px; width: min(274px, 100cqw - 90px); }

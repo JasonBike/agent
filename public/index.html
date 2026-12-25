@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="mint">
+<html lang="zh-CN" data-theme="garden">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -7,7 +7,7 @@
   <script>
     // Use the saved palette before the first paint.
     try {
-      document.documentElement.dataset.theme = localStorage.getItem('bilu:theme') || 'mint';
+      document.documentElement.dataset.theme = localStorage.getItem('bilu:theme') || 'garden';
     } catch { /* The default theme works without browser storage. */ }
   </script>
   <link rel="icon" type="image/png" href="/bilu.png">
@@ -20,9 +20,7 @@
 <body>
 <section class="auth-screen" id="auth-screen" aria-labelledby="auth-heading" hidden>
   <div class="wordmark auth-brand"><img src="/bilu.png" alt="">比鲁</div>
-  <button type="button" class="theme-trigger auth-theme" aria-haspopup="dialog" aria-controls="theme-dialog">
-    <i class="icon-palette" aria-hidden="true"></i>换肤
-  </button>
+  <button type="button" class="theme-trigger auth-theme"><i class="icon-moon"></i></button>
   <div class="auth-card">
     <picture class="napping-cat">
       <source media="(prefers-reduced-motion: reduce)" srcset="/bilu-sleep-still.webp">
@@ -61,7 +59,28 @@
   </div>
 </section>
 
-<div class="app auth-locked" id="app">
+<div class="app auth-locked" id="app" data-page="home">
+  <header class="sea-header">
+    <button type="button" id="sea-brand" class="wordmark" title="返回首页">
+      <svg class="mark" viewBox="0 0 56 56" aria-hidden="true" stroke-linejoin="round" stroke-linecap="round">
+        <g stroke="#fff" stroke-width="6"><path fill="white" d="M6 22Q5 9 8 5Q14 5 20 11Q27 9 34 11Q42 4 47 5Q50 8 49 22Q57 36 40 41L47 49L37 48Q28 54 15 42Q0 37 6 22Z"/></g>
+        <path stroke="#713719" stroke-width="1.8" fill="#f75039" d="M12 38Q27 45 41 38L49 49L38 47Q27 57 12 38"/>
+        <path stroke="#643a25" stroke-width="1.8" fill="#ffad46" d="M6 22Q5 9 8 5Q14 5 20 11Q27 9 34 11Q42 4 47 5Q50 8 49 22C60 47-5 49 6 22Z"/>
+        <path fill="#fff9ec" d="M6 30Q16 22 21 28Q27 24 33 28Q42 23 49 30C46 44 8 44 6 30Z"/>
+        <path stroke="#df7325" stroke-width="3.7" d="M22 13l.7 3m5-3v5m5-5-.7 3"/><path stroke="#3c3029" stroke-width="2.5" d="M16 23v4m22-4v4M22 30q2 4 5 0q3 4 5 0m-6-2h2"/>
+        <path stroke="#ff8464" stroke-width="2.6" d="M12 30h3m24 0h3"/>
+      </svg>比鲁</button>
+    <nav aria-label="主导航">
+      <button type="button" id="sea-home" title="首页" aria-current="page"><i class="icon-house"></i>首页</button>
+      <button type="button" id="sea-talk" title="对话"><i class="icon-messages-square"></i>对话</button>
+      <button type="button" id="sea-files" title="文件"><i class="icon-folder-closed"></i>文件</button>
+    </nav>
+    <div class="sea-actions">
+      <button type="button" class="theme-trigger" aria-label="切换昼夜"><i class="icon-moon"></i></button>
+      <button type="button" id="sea-profile" title="我的空间" aria-label="我的空间"></button>
+    </div>
+  </header>
+  <div class="workarea">
   <aside class="sidebar" id="sidebar" aria-label="会话侧栏">
     <header class="sidebar-head">
       <div class="wordmark"><bilu-cat data-pose="idle" aria-hidden="true"><img src="/bilu.png" alt=""></bilu-cat>比鲁</div>
@@ -89,9 +108,8 @@
       </div>
     </div>
   </aside>
-  <button type="button" class="sidebar-scrim" aria-label="关闭侧栏" tabindex="-1" hidden></button>
   <main class="main">
-    <header class="topbar">
+    <div class="topbar">
       <div class="top-left">
         <button class="tool-button" id="open-sidebar" aria-label="打开侧栏" title="打开侧栏" aria-controls="sidebar"><i class="icon-panel-left-open" aria-hidden="true"></i></button>
         <span id="chat-title">新对话</span>
@@ -101,9 +119,6 @@
       </div>
       <div class="top-right">
         <div id="helper-dock"></div>
-        <button type="button" class="theme-trigger" aria-label="切换皮肤" title="切换皮肤" aria-haspopup="dialog" aria-controls="theme-dialog">
-          <i class="icon-palette" aria-hidden="true"></i><span>换肤</span>
-        </button>
         <details class="usage-details" id="usage-details" hidden>
           <summary class="usage-summary" aria-label="查看 Codex 剩余额度">
             <i class="icon-gauge" aria-hidden="true"></i>
@@ -131,7 +146,7 @@
         </details>
         <button class="tool-button" id="reset" aria-label="新对话" title="新对话"><i class="icon-square-pen" aria-hidden="true"></i></button>
       </div>
-    </header>
+    </div>
     <section class="chat-view" id="chat-view" aria-label="对话">
       <div class="transcript-area">
         <nav class="question-index" aria-label="问题索引" id="question-index" hidden>
@@ -165,7 +180,11 @@
                   </div>
                 </div>
               </div>
-              <h1>今天想聊点什么？</h1>
+              <h1><span id="greet">你好，</span><i><span id="greet-name"></span><svg class="stroke" viewBox="0 0 150 17" aria-hidden="true"><path d="M3 13Q63 -3 143 7Q149 8 146 12Q82 7 6 17Z" fill="#ffe484"/></svg></i>
+               <svg class="fly" aria-hidden="true" viewBox="0 0 190 98"><path d="M6 78C46 87 96 82 87 56C79 34 48 70 75 77Q105 85 131 43" stroke="white" fill="none" stroke-width="2.3" stroke-linecap="round" stroke-dasharray="4 7" opacity=".92"/>
+                <g class="plane" stroke-linejoin="round"><path d="M102 24L179 6L152 55L133 36Z" fill="#fff"/><path d="M127 34L178 6L139 39L122 54Z" fill="#bedff4"/><path d="M122 54L139 39L144 43Z" fill="#86bbd7"/></g>
+               </svg>
+              </h1>
             </section>
             <div id="messages" aria-live="polite"></div>
           </div>
@@ -185,10 +204,10 @@
           </div>
           <div class="attachment-row" id="attachment-row" hidden></div>
           <button type="button" id="restore-input" title="Esc 还原草稿" hidden></button>
-          <textarea id="input" rows="3" placeholder="输入消息，或拖入文件和图片…" maxlength="12000" aria-label="输入消息"></textarea>
+          <textarea id="input" rows="2" placeholder="今天，想让比鲁帮你做点什么？" maxlength="12000" aria-label="输入消息"></textarea>
           <div class="composer-bottom">
             <button class="tool-button attach-button" id="attach-button" type="button" aria-label="添加文件或截图" title="添加文件或截图">
-              <i class="icon-paperclip" aria-hidden="true"></i>
+              <i class="icon-plus" aria-hidden="true"></i>
             </button>
             <button class="tool-button" id="history-trigger" type="button" aria-label="输入历史" aria-expanded="false" aria-controls="input-history" title="输入历史 · 空输入框按 ↑"><i class="icon-history" aria-hidden="true"></i></button>
             <input id="file-input" type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.odt,.ods,.odp,.txt,.md,.markdown,.json,.csv,.tsv,.yaml,.yml,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.java,.sql,.log,.toml,.sh,.rs,.swift">
@@ -224,6 +243,7 @@
               </section>
             </div>
             <div class="composer-actions">
+              <button id="ideas" type="button" aria-label="切换灵感和最近记录" title="切换灵感和最近记录" aria-pressed="false"><i class="icon-lightbulb"></i><span>灵感</span></button>
               <button type="button" id="context-meter" aria-label="上下文用量" title="上下文用量" popovertarget="context-card" hidden><span>—</span></button>
               <section id="context-card" popover>
                 <header><strong>上下文</strong><button type="button" class="tool-button" popovertarget="context-card" popovertargetaction="hide" aria-label="关闭"><i class="icon-x"></i></button></header>
@@ -240,11 +260,33 @@
         </form>
         <span id="hint" role="status"></span>
       </div>
+      <div id="papers" role="group" aria-label="最近的任务">
+        <button class="paper note" id="task-note" type="button">
+          <i class="tape"></i>
+          <span class="caption paper-row" id="pending"><i></i><span></span></span>
+          <strong></strong>
+          <span class="paper-row bottom"><span id="task-hint"></span><i class="icon-arrow-up-right"></i></span>
+          <svg class="egg" viewBox="0 0 65 60" aria-hidden="true"><path fill="#fffdf2" stroke="#a8703d" stroke-width="2.3" d="M6 33Q12 4 37 7C57 9 52 20 59 31Q67 48 45 51C36 51 27 60 15 54Q2 50 6 33Z"/><circle cx="31" cy="31" r="13" stroke="#d77d23" stroke-width="1.9" fill="#ffba32"/><path d="M24 30Q25 25 30 24" stroke="#fff" fill="none" stroke-width="3.5" stroke-linecap="round"/></svg>
+        </button>
+        <button class="paper photo" id="postcard" type="button">
+          <span class="print"></span>
+          <span class="paper-row"><b></b><svg class="little" viewBox="0 0 48 22" aria-hidden="true" fill="none" stroke="#46a9cc" stroke-linecap="round" stroke-width="2.6"><path d="M2 9q4-7 10 0t11 0t11 0t11 0M9 16q4-6 10 0t11 0t11 0"/></svg></span>
+        </button>
+        <button class="paper page" id="file-note" type="button">
+          <svg class="clip" viewBox="0 0 30 65" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M22 21V14C22-1 4-2 4 14V44C4 62 26 62 26 45V21" stroke="#577689" stroke-width="4"/><path d="M22 21V14C22-1 4-2 4 14V44C4 62 26 62 26 45V21" stroke="#cfd9e0" stroke-width="2.2"/></svg>
+          <span class="caption paper-row"><i class="icon-feather"></i><span></span></span>
+          <strong></strong>
+          <span class="paper-row bottom"><span></span><i class="icon-arrow-up-right"></i></span>
+        </button>
+      </div>
+      <div id="corners" class="paper-row">
+          <button id="tidy" class="paper-row" aria-controls="papers" title="隐藏或显示便签"><i class="icon-eye-off"></i>收起便签</button>
+      </div>
     </section>
     <section class="space-view" id="workspace-view" aria-labelledby="workspace-title" hidden>
       <div class="space-container">
         <header class="space-hero">
-          <h1 id="workspace-title" tabindex="-1">我的空间
+          <h1 id="workspace-title" tabindex="-1"><span id="space-heading">我的空间</span>
             <picture>
               <source media="(prefers-reduced-motion: reduce)" srcset="/bilu-knead-still.webp">
               <img src="/bilu-knead.webp" width="76" height="76" alt="" loading="lazy">
@@ -283,6 +325,13 @@
             <button id="archive-more" class="history-more" type="button" hidden>加载更多</button>
           </div>
         </details>
+        <section hidden class="archive-preview" id="archive-preview" aria-labelledby="archive-preview-title">
+          <header>
+            <h2 id="archive-preview-title"></h2>
+            <button id="close-archive-preview" type="button">关闭</button>
+          </header>
+          <div id="archive-transcript"></div>
+        </section>
         <div class="space-metrics" aria-label="对话概况">
           <article><i class="icon-messages-square" aria-hidden="true"></i><span>对话</span><strong id="space-conversations">—</strong></article>
           <article><i class="icon-send" aria-hidden="true"></i><span>发送的消息</span><strong id="space-prompts">—</strong></article>
@@ -334,9 +383,11 @@
           <section class="space-card space-preferences" aria-labelledby="workspace-preferences-title">
             <header class="space-card-head">
               <h2 id="workspace-preferences-title">偏好设置</h2>
-              <button type="button" class="theme-trigger" aria-haspopup="dialog" aria-controls="theme-dialog">
-                <i class="icon-palette" aria-hidden="true"></i>皮肤 · <span id="theme-name">薄荷白</span>
-              </button>
+              <select id="theme-select" aria-label="页面主题">
+                <option value="garden">海风 · 日间</option>
+                <option value="night">海风 · 夜间</option>
+                <option value="mint">薄荷白</option>
+              </select>
             </header>
             <label><span>模型</span><select id="workspace-model" disabled></select></label>
             <label><span>推理强度</span><select id="workspace-effort" disabled></select></label>
@@ -347,12 +398,16 @@
     </section>
   </main>
   <aside id="preview" aria-label="文件预览" hidden>
-    <header><strong></strong><button type="button" id="preview-mode">源码</button>
+    <header><strong></strong>
+      <button type="button" id="preview-edit" class="tool-button" title="编辑副本" aria-label="编辑副本" hidden><i class="icon-pencil"></i></button>
+      <button type="button" id="preview-mode">源码</button>
       <a class="tool-button" aria-label="下载" title="下载"><i class="icon-download"></i></a>
       <button class="tool-button" id="expand-preview" title="展开" aria-label="展开"><i class="icon-maximize-2"></i></button>
       <button class="tool-button" id="close-preview" aria-label="关闭预览"><i class="icon-x"></i></button>
     </header><div id="review-tools"></div><div id="preview-body"></div>
+    <small id="preview-editor-note" hidden>本页编辑副本，原文件不变。点击下载保留修改。</small>
   </aside>
+  </div>
   <button type="button" id="ask-selection" hidden>引用追问</button>
   <div id="cat-note" role="status" hidden>
     <bilu-cat aria-hidden="true"><img src="/bilu.png" alt=""></bilu-cat>
@@ -373,44 +428,20 @@
     <button id="reply-share-confirm" type="button" disabled>生成公开链接</button>
   </footer>
 </dialog>
-<dialog class="conversation-dialog" id="turn-dialog" aria-labelledby="turn-dialog-title">
-  <header><h2 id="turn-dialog-title">执行报告</h2><button class="tool-button" type="button" aria-label="关闭报告"><i class="icon-x"></i></button></header>
-  <div class="turn-report"></div>
-</dialog>
+<template id="report-template">
+  <section class="inline-report" aria-label="执行报告">
+    <header><strong>执行报告</strong><button class="tool-button" type="button" aria-label="关闭报告"><i class="icon-x"></i></button></header>
+    <div class="turn-report"></div>
+  </section>
+</template>
 <section class="popover" id="input-history" popover aria-label="输入历史">
   <header><strong>输入历史</strong><button type="button" class="tool-button" aria-label="关闭输入历史" popovertarget="input-history" popovertargetaction="hide"><i class="icon-x"></i></button></header>
   <div class="input-history-scope"><button type="button" data-scope="chat">当前对话</button><button type="button" data-scope="account">我的对话</button></div>
   <div id="input-history-list"></div>
   <footer>仅填入文字 · ↑ ↓ 切换 · Esc 还原</footer>
 </section>
-<dialog class="theme-dialog" id="theme-dialog" aria-labelledby="theme-heading">
-  <header>
-    <h2 id="theme-heading">切换皮肤</h2>
-    <button type="button" class="tool-button" id="close-theme" aria-label="关闭"><i class="icon-x" aria-hidden="true"></i></button>
-  </header>
-  <div class="theme-options">
-    <button type="button" data-skin="mint">
-      <span class="theme-preview" aria-hidden="true"><img src="/bilu.png" alt=""></span>
-      <span class="theme-label">薄荷白</span>
-    </button>
-    <button type="button" data-skin="garden">
-      <span class="theme-preview" aria-hidden="true"></span>
-      <span class="theme-label">布丁花园</span>
-    </button>
-    <button type="button" data-skin="night">
-      <span class="theme-preview" aria-hidden="true"></span>
-      <span class="theme-label">月夜湖畔</span>
-    </button>
-  </div>
-</dialog>
 <div id="conversation-menu" class="conversation-menu" aria-label="会话操作" hidden></div>
-<dialog class="conversation-dialog archive-preview" id="archive-preview" aria-labelledby="archive-preview-title">
-  <header>
-    <h2 id="archive-preview-title"></h2>
-    <button id="close-archive-preview" type="button">关闭</button>
-  </header>
-  <div id="archive-transcript"></div>
-</dialog>
+
 <dialog class="conversation-dialog" id="conversation-dialog" aria-labelledby="conversation-dialog-title">
   <form id="conversation-action-form">
     <h2 id="conversation-dialog-title"></h2>
@@ -431,14 +462,6 @@
     <small id="file-drop-description">最多添加 5 个文件，每个不超过 20 MB</small>
   </div>
 </div>
-<dialog class="attachment-dialog" id="attachment-dialog" aria-labelledby="attachment-title">
-  <header class="workspace-header">
-    <h2 id="attachment-title"></h2>
-    <button class="tool-button dialog-close" id="close-attachment" type="button" aria-label="关闭图片预览"><i class="icon-x" aria-hidden="true"></i></button>
-  </header>
-  <div class="attachment-preview"><img id="attachment-image" alt=""><p id="attachment-preview-error" role="status" hidden>暂时无法预览这张图片。</p></div>
-  <footer class="attachment-footer"><a id="attachment-download" class="workspace-new">下载原图</a></footer>
-</dialog>
 <template id="assistant-template">
   <article class="message assistant">
     <div class="message-heading"><img src="/bilu.png" width="32" height="32" alt=""><strong>比鲁</strong></div>

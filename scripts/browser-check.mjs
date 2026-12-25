@@ -105,21 +105,42 @@ try {
   );
   assert.equal(blocks[0], true);
   assert.equal(blocks[1], 2);
+  // New accounts see suggestions, never fabricated history or a blocking dialog.
+  assert(await js("document.querySelector('#app').dataset.page === 'home' && !document.querySelector('dialog[open]')"));
+  await click('.sea-actions .theme-trigger');
+  assert(await js("document.documentElement.dataset.theme === 'night' && !document.querySelector('dialog[open]')"));
+  await click('.sea-actions .theme-trigger');
+  await click('#postcard');
+  assert(await js("document.querySelector('#input').value.includes('海边') && !document.querySelector('.message')"));
+  await click('#sea-talk');
+  await until("document.querySelector('#app').dataset.page === 'history'");
+  await click('#sea-home');
+  const checkFullChat = async () => {
+    assert(await js(`(() => {
+      const box = document.querySelector('.workarea').getBoundingClientRect();
+      const top = document.querySelector('.topbar').getBoundingClientRect();
+      return box.top === 0 && box.left === 0 && box.width === innerWidth && box.height === innerHeight
+        && top.top === 0 && top.right <= innerWidth && document.querySelector('#sea-home').offsetWidth > 0;
+    })()`));
+  };
   await send('hello');
   await finish();
+  await checkFullChat();
   assert.equal(await js("document.querySelector('.answer').innerText.trim()"), '已收到 hello');
   await click('.activity-header');
   await click('.step-thinking summary');
   assert.match(await js("document.querySelector('.step-content').textContent"), /测试摘要/);
   await click('.reply-button[aria-label=更多]');
   await click('#conversation-menu .icon-chart-no-axes-column');
-  await until("document.querySelector('#turn-dialog').open");
-  await click('#turn-dialog button');
+  await until("!!document.querySelector('.assistant .inline-report')");
+  assert.equal(await js("document.querySelectorAll('dialog[open]').length"), 0);
+  await click('.inline-report button');
   await send('confirm');
   await until("!!document.querySelector('.question-choice')");
   await click('.question-choice input');
-  await click('#new-chat');
-  await click('.history-item');
+  await click('#sea-home');
+  await until("document.querySelector('#app').dataset.page === 'home'");
+  await click('#task-note');
   await until("!!document.querySelector('.question-choice input:checked')");
   await click('.confirm-primary');
   await finish();
@@ -173,6 +194,7 @@ try {
   await until("document.querySelector('#input')?.value==='未发送'");
   await view(390);
   await wait(300);
+  await checkFullChat();
   assert(
     await js(
       "document.body.scrollWidth<=innerWidth && getComputedStyle(document.querySelector('#app')).display==='flex'"

@@ -1,20 +1,23 @@
-import { compactLayout, sidebar, $ } from './dom.js';
+import { compactLayout, sidebar, $, syncPage } from './dom.js';
 import { closeConversationMenu } from './menus.js';
 import { closeModelPicker } from './models.js';
 import { session } from './state.js';
 
 export function createSidebar({ commands: { reset } }) {
-  let sidebarCollapsed = localStorage.getItem('yunjian:sidebar') === 'collapsed';
+  let sidebarCollapsed = localStorage.getItem('yunjian:sidebar') !== 'expanded';
 
   function updateSidebar(mobileOpen = false) {
     const mobile = compactLayout.matches;
-    const expanded = mobile ? mobileOpen : !sidebarCollapsed;
+    const expanded = mobileOpen || (!mobile && !sidebarCollapsed);
     sidebar.inert = !expanded;
-    sidebar.classList.toggle('open', mobile && mobileOpen);
+    const back = $('#close-sidebar');
+    back.title = back.ariaLabel = mobileOpen ? '返回' : '收起侧栏';
+    $('i', back).className = mobileOpen ? 'icon-arrow-left' : 'icon-panel-left-close';
+    sidebar.classList.toggle('open', mobileOpen);
+    syncPage();
     $('#app').classList.toggle('collapsed', !mobile && sidebarCollapsed);
     $('#open-sidebar').hidden = expanded;
-    $('.sidebar-scrim').hidden = !(mobile && mobileOpen);
-    $('.main').inert = mobile && mobileOpen;
+    $('.main').inert = mobileOpen;
     closeConversationMenu();
     closeModelPicker();
   }
@@ -24,18 +27,25 @@ export function createSidebar({ commands: { reset } }) {
   }
 
   function toggleSidebar(expanded) {
-    if (!compactLayout.matches) {
+    if (!compactLayout.matches && $('#app').dataset.page === 'chat' && $('#preview').hidden) {
       sidebarCollapsed = !expanded;
       localStorage.setItem('yunjian:sidebar', expanded ? 'expanded' : 'collapsed');
     }
-    updateSidebar(expanded);
-    $(expanded ? '#close-sidebar' : '#open-sidebar').focus();
+    updateSidebar(expanded && (compactLayout.matches || $('#app').dataset.page !== 'chat' || !$('#preview').hidden));
+    const target = $(expanded ? '#close-sidebar' : '#open-sidebar');
+    (target.offsetWidth ? target : $('#sea-talk')).focus();
   }
 
   compactLayout.addEventListener('change', () => updateSidebar());
   $('#open-sidebar').addEventListener('click', () => toggleSidebar(true));
   $('#close-sidebar').addEventListener('click', () => toggleSidebar(false));
-  $('.sidebar-scrim').addEventListener('click', () => toggleSidebar(false));
+  $('#sea-talk').addEventListener('click', () => {
+    if (sidebar.classList.contains('open')) toggleSidebar(false);
+    else if (compactLayout.matches || $('#app').dataset.page !== 'chat' || !$('#preview').hidden) {
+      updateSidebar(true);
+      if (!compactLayout.matches) $('#history-search').focus();
+    } else toggleSidebar(!sidebarCollapsed);
+  });
 
   document.addEventListener('keydown', (event) => {
     if (!session.currentUser || event.defaultPrevented || event.isComposing || $('dialog[open]')) return;

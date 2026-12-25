@@ -1,3 +1,4 @@
+import { clearPreviewCopies } from '../preview.js';
 import { $, makeIcon, workspaceView, input, newContent } from './dom.js';
 import { session, userStorageKey, navigationBlocked, pendingStarts, pendingSteers, drafts } from './state.js';
 import { loadModels, syncWorkspacePreferences, closeModelPicker } from './models.js';
@@ -8,6 +9,7 @@ import { clearWorkspace } from './workspace.js';
 import { clearQuestionDrafts } from '../questions.js';
 
 export function installAuth({
+  home,
   composer,
   sidebar,
   navigation,
@@ -55,15 +57,21 @@ export function installAuth({
       localStorage.getItem(userStorageKey('activeConversationId'));
     const name = user.name || user.username;
     $('#profile-name').textContent = name;
+    $('#greet-name').textContent = name;
+    $('#greet-name').title = name;
+    $('#sea-profile').textContent = Array.from(name)[0]?.toUpperCase() || 'C';
     $('#profile-avatar').textContent = Array.from(name)[0]?.toUpperCase() || 'C';
     $('#auth-screen').hidden = true;
     $('#app').classList.remove('auth-locked');
     sidebar.updateSidebar();
-    navigation.showWorkspacePage(location.pathname === '/workspace', { updateHistory: false });
+    navigation.showWorkspacePage(location.pathname === '/workspace', {
+      updateHistory: false, files: new URLSearchParams(location.search).get('view') === 'files',
+    });
+    home.start();
     quota.startUsagePolling();
     void notifications.refreshReplyStatus();
     if (!session.activeConversationId) composer.restoreDraft();
-    await Promise.all([loadModels(), history.loadConversationHistory()]);
+    await Promise.all([loadModels(), history.loadHistoryPage()]);
     if (!workspaceView.hidden) syncWorkspacePreferences();
   }
 
@@ -123,6 +131,8 @@ export function installAuth({
     composer.saveDraft();
     replies.detachReply();
 
+    home.clear();
+    clearPreviewCopies();
     notifications.clearNotifications();
     quota.stopUsagePolling();
     $('#open-admin').hidden = true;

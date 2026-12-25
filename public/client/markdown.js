@@ -1,5 +1,5 @@
 import { session } from './state.js';
-import { makeIcon, $, attachmentDialog, copyText } from './dom.js';
+import { makeIcon, $, copyText } from './dom.js';
 import { preview } from '../preview.js';
 
 let renderingArchive = false;
@@ -104,35 +104,10 @@ function attachmentControl(attachment) {
     return document.createElement('span');
   }
   const url = `/api/uploads/${attachment.id}${extension}`;
-  if (!$('#archive-preview').open && !renderingArchive) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.title = '预览或下载';
-    button.onclick = () => preview(attachment.name, url);
-    return button;
-  }
-  if (!/^\.(png|jpe?g|gif|webp)$/.test(extension)) {
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = attachment.name;
-    link.title = '下载附件';
-    return link;
-  }
   const button = document.createElement('button');
   button.type = 'button';
-  button.title = '预览图片';
-  button.addEventListener('click', () => {
-    const image = $('#attachment-image');
-    image.alt = attachment.name;
-    image.hidden = false;
-    $('#attachment-preview-error').hidden = true;
-    $('#attachment-title').textContent = attachment.name;
-    const download = $('#attachment-download');
-    download.href = url;
-    download.download = attachment.name;
-    image.src = `${url}?preview=1`;
-    attachmentDialog.showModal();
-  });
+  button.title = '预览或下载';
+  button.onclick = () => preview(attachment.name, url);
   return button;
 }
 
@@ -213,13 +188,6 @@ async function highlightCodeBlocks(target) {
     })
   );
 }
-
-$('#close-attachment').addEventListener('click', () => attachmentDialog.close());
-$('#attachment-image').addEventListener('error', (event) => {
-  event.target.hidden = true;
-  $('#attachment-preview-error').hidden = false;
-});
-attachmentDialog.addEventListener('close', () => $('#attachment-image').removeAttribute('src'));
 
 function withArchivedTranscript(render) {
   renderingArchive = true;

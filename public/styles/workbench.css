@@ -47,11 +47,7 @@
 #preview-body tr:first-child { background: var(--tint); font-weight: 600; }
 #preview-body .added { background: var(--wash); color: var(--accent-ink); }
 #preview-body .removed { color: var(--danger); background: var(--danger-bg); }
-#preview.expanded { position: fixed; inset: 0; width: 100vw; }
-@media (max-width: 1080px) {
-  #preview { position: fixed; inset: 0; width: 100vw; }
-  #expand-preview { display: none; }
-}
+#preview.expanded { width: 100%; }
 @container (max-width: 460px) {
   .composer-bottom, .composer-actions { gap: 4px; }
   #context-meter { width: 30px; height: 30px; }

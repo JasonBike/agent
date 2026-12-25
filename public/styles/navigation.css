@@ -1,5 +1,5 @@
 /* Navigation */
-.app { display: flex; height: 100dvh; overflow: hidden; background: var(--surface); }
+.app { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
 .sidebar {
   display: flex;
   flex-direction: column;
@@ -143,7 +143,7 @@
 .account-menu button { width: 100%; font-size: 14px; color: var(--danger); border-radius: 8px; padding: 10px 12px; }
 .account-menu button:hover { background: var(--danger-bg); }
 @media (min-width: 801px) {
-  .app.collapsed .sidebar, .sidebar-scrim, .app:not(.collapsed) #reset { display: none; }
+  .app.collapsed .sidebar:not(.open), .app:not(.collapsed) #reset { display: none; }
 }
 
 /* Quota and top bar */

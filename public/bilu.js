@@ -1,3 +1,4 @@
+import { syncPage } from './client/dom.js';
 // One illustration for the welcome screen, sidebar, and only the live reply.
 // Shadow roots keep the SVG's gradients, clips and animations local to each cat.
 const artwork = fetch('/bilu.svg')
@@ -33,23 +34,13 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let napTimer;
 let helperPose = 'idle';
 let petTimer;
-let inviteTimer;
-let dismissTimer;
-let invited = false;
 
 const setup = document.getElementById('joke-setup');
 const punchline = document.getElementById('joke-punchline');
 let jokeRequest;
 
-function markInvited() {
-  invited = true;
-  clearTimeout(inviteTimer);
-  try { sessionStorage.setItem('bilu:invited', '1'); } catch { /* In-memory fallback. */ }
-}
-
 function closeBubble() {
   if (bubble.hidden) return;
-  clearTimeout(dismissTimer);
   jokeRequest?.abort();
   jokeRequest = null;
   bubble.hidden = true;
@@ -57,22 +48,13 @@ function closeBubble() {
   wake();
 }
 
-function dismissInvitation() {
-  if (helper.matches(':hover, :focus-within')) {
-    dismissTimer = setTimeout(dismissInvitation, 3000);
-  } else closeBubble();
-}
-
 function showBubble(asking) {
-  markInvited();
-  clearTimeout(dismissTimer);
   clearTimeout(napTimer);
   invite.hidden = !asking;
   story.hidden = asking;
   bubble.hidden = false;
   welcome.setAttribute('aria-expanded', 'true');
   kitten.dataset.pose = asking ? 'inviting' : 'thinking';
-  if (asking) dismissTimer = setTimeout(dismissInvitation, 14000);
 }
 
 async function tellJoke() {
@@ -117,32 +99,14 @@ async function tellJoke() {
   }
 }
 
-function maybeInvite() {
-  if (invited || !bubble.hidden || !welcome.offsetWidth || document.hidden) return;
-  const occupied = document.querySelector(
-    'dialog[open], .approval-card, #usage-details[open], #model-popover:not([hidden]), #question-panel:not([inert]), ' +
-    '.sidebar.open, #stop:not(.hidden), #attachment-row:not([hidden]), #draft-quote:not([hidden]), #new-content:not([hidden]), ' +
-    '#chat-view:not([hidden]) .activity-header[aria-expanded="true"]'
-  );
-  if (shortScreen.matches || input.value || occupied) {
-    inviteTimer = setTimeout(maybeInvite, 10000);
-    return;
-  }
-  showBubble(true);
-}
-
 export function setWelcome(visible) {
   closeBubble();
   home.classList.toggle('hidden', !visible);
+  syncPage();
   const parent = visible && !shortScreen.matches ? home : dock;
   if (helper.parentElement !== parent) parent.prepend(helper);
 }
 shortScreen.addEventListener('change', () => setWelcome(!home.classList.contains('hidden')));
-
-document.addEventListener('visibilitychange', () => {
-  clearTimeout(inviteTimer);
-  if (!document.hidden && !invited) inviteTimer = setTimeout(maybeInvite, 3500);
-});
 
 function wake() {
   clearTimeout(napTimer);
@@ -191,13 +155,10 @@ document.addEventListener('keydown', event => {
   if (bubble.contains(document.activeElement)) welcome.focus({ preventScroll: true });
   closeBubble();
 });
-try { invited = sessionStorage.getItem('bilu:invited') === '1'; } catch { /* Storage disabled. */ }
 setWelcome(!home.classList.contains('hidden'));
 new IntersectionObserver(([entry]) => {
-  clearTimeout(inviteTimer);
   if (entry.isIntersecting) {
     wake();
-    if (!invited) inviteTimer = setTimeout(maybeInvite, 3500);
   } else {
     closeBubble();
     clearTimeout(napTimer);
