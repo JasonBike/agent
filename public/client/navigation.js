@@ -179,6 +179,22 @@ export function createNavigation({
     if (!navigationBlocked()) reset({ focus: false });
   }
 
+  function showChat() {
+    if (navigationBlocked()) return;
+    sidebar.closeMobileSidebar();
+    if (!workspaceView.hidden) showWorkspacePage(false);
+    closePreview();
+    if (!$('#welcome').classList.contains('hidden')) {
+      // Home drafts belong to a new conversation, never to an older thread.
+      const hasDraft = input.value || session.draftQuote || session.selectedAttachments.length;
+      const id = !hasDraft && !session.activeConversationId && history.resumeId();
+      setWelcome(false);
+      if (id) return openConversation(id);
+    }
+    if (!compactLayout.matches) input.focus({ preventScroll: true });
+  }
+
+  $('#sea-talk').onclick = showChat;
   $('#sea-files').onclick = showFiles;
   $('#sea-brand').onclick = $('#sea-home').onclick = goHome;
   $('#sea-profile').onclick = () => showWorkspacePage(true, { focus: true });

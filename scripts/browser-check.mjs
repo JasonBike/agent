@@ -110,10 +110,41 @@ try {
   await click('.sea-actions .theme-trigger');
   assert(await js("document.documentElement.dataset.theme === 'night' && !document.querySelector('dialog[open]')"));
   await click('.sea-actions .theme-trigger');
+  await click('#christmas-toggle');
+  await until("document.documentElement.dataset.theme==='christmas' && !!document.querySelector('#christmas-scene')?.sheet");
+  const motion = await js("!matchMedia('(prefers-reduced-motion: reduce)').matches");
+  if (motion) {
+    await until("!document.querySelector('#snowfall').hidden");
+    await click('#snow-toggle');
+    await until("document.querySelector('#snowfall').hidden");
+    await click('#snow-toggle');
+  }
+  await click('#sea-profile');
+  await until("document.querySelector('#app').dataset.page==='workspace' && document.querySelector('#snowfall').hidden");
+  for (const width of [390, 1400]) {
+    await view(width);
+    assert(await js(`['.workarea', '#workspace-view'].every(selector => {
+      const el = document.querySelector(selector);
+      const box = el.getBoundingClientRect();
+      return box.x === 0 && box.y === 0 && box.width === innerWidth && box.height === innerHeight
+        && el.scrollWidth === el.clientWidth;
+    })`));
+  }
+  await click('#sea-home');
+  if (motion) await until("!document.querySelector('#snowfall').hidden");
+  await click('#christmas-toggle');
+  await until("document.documentElement.dataset.theme==='garden' && document.querySelector('#snowfall').hidden");
   await click('#postcard');
   assert(await js("document.querySelector('#input').value.includes('海边') && !document.querySelector('.message')"));
   await click('#sea-talk');
+  await until("document.querySelector('#app').dataset.page === 'chat'");
+  assert(await js("document.querySelector('#input').value.includes('海边') && !document.querySelector('.message')"));
+  await view(390);
+  await click('#open-sidebar');
   await until("document.querySelector('#app').dataset.page === 'history'");
+  await click('#close-sidebar');
+  await until("document.querySelector('#app').dataset.page === 'chat'");
+  await view(1400);
   await click('#sea-home');
   const checkFullChat = async () => {
     assert(await js(`(() => {
@@ -178,8 +209,9 @@ try {
   await until("entry.value==='slow example'");
   await key('ArrowDown');
   assert.equal(await js('entry.value'), '');
-  await click('.history-item');
+  await click('#sea-talk');
   await until("entry.value==='draft'");
+  await checkFullChat();
   await js(
     "entry.value='';entry.dispatchEvent(new Event('input'));entry.focus();entry.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',isComposing:true}))"
   );

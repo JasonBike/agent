@@ -4,15 +4,15 @@ import { userStorageKey } from './state.js';
 let availableModels = [];
 
 const effortLabels = {
-  none: '关闭',
-  minimal: '最少',
-  low: '轻量',
-  medium: '中等',
-  high: '高',
-  xhigh: '极高',
-  max: '最高',
+  none: 'None',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra High',
+  max: 'Max',
   ultra: 'Ultra',
-  persistent: '持续',
+  persistent: 'Persistent',
 };
 const featuredModelIds = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna'];
 
@@ -53,12 +53,12 @@ function renderReasoningValue() {
   const model = selectedModel();
   const options = $('#effort-select');
   const slider = $('#reasoning-slider');
-  const label = options.selectedOptions[0]?.textContent || '默认';
+  const label = options.selectedOptions[0]?.textContent || 'Default';
   const modelName = modelLabel(model);
   $('#model-trigger-name').textContent = modelName;
   const triggerEffort = $('#model-trigger-effort');
   $('#effort-trigger').hidden = options.disabled;
-  $('#effort-trigger').setAttribute('aria-label', `选择推理强度，当前为${label}`);
+  $('#effort-trigger').setAttribute('aria-label', `Reasoning effort, ${label}`);
   $('#model-trigger').setAttribute('aria-label', `选择模型，当前为${modelName}`);
   triggerEffort.textContent = label;
   $('#reasoning-current').textContent = label;
@@ -86,7 +86,7 @@ function renderEfforts(preferred) {
     })
   );
   options.disabled = !efforts.length;
-  if (options.disabled) options.add(new Option('默认', ''));
+  if (options.disabled) options.add(new Option('Default', ''));
   else {
     const supported = efforts.some((entry) => entry.reasoningEffort === preferred);
     options.value = supported ? preferred : model.defaultReasoningEffort;
@@ -242,7 +242,7 @@ async function loadModels() {
     $('#effort-trigger').hidden = true;
     closeModelPicker();
     modelSelect.replaceChildren(new Option('暂不可用', ''));
-    effortSelect.replaceChildren(new Option('默认', ''));
+    effortSelect.replaceChildren(new Option('Default', ''));
     $('#hint').textContent = '暂时无法加载模型，请稍后重试。';
     $('#hint').classList.add('error');
   }

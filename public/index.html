@@ -60,6 +60,7 @@
 </section>
 
 <div class="app auth-locked" id="app" data-page="home">
+  <canvas id="snowfall" aria-hidden="true" hidden></canvas>
   <header class="sea-header">
     <button type="button" id="sea-brand" class="wordmark" title="返回首页">
       <svg class="mark" viewBox="0 0 56 56" aria-hidden="true" stroke-linejoin="round" stroke-linecap="round">
@@ -180,10 +181,27 @@
                   </div>
                 </div>
               </div>
-              <h1><span id="greet">你好，</span><i><span id="greet-name"></span><svg class="stroke" viewBox="0 0 150 17" aria-hidden="true"><path d="M3 13Q63 -3 143 7Q149 8 146 12Q82 7 6 17Z" fill="#ffe484"/></svg></i>
+              <h1><span id="greet">你好，</span><span class="holiday-wish">圣诞快乐，</span><i><span id="greet-name"></span><svg class="stroke" viewBox="0 0 150 17" aria-hidden="true"><path d="M3 13Q63 -3 143 7Q149 8 146 12Q82 7 6 17Z" fill="#ffe484"/></svg></i>
                <svg class="fly" aria-hidden="true" viewBox="0 0 190 98"><path d="M6 78C46 87 96 82 87 56C79 34 48 70 75 77Q105 85 131 43" stroke="white" fill="none" stroke-width="2.3" stroke-linecap="round" stroke-dasharray="4 7" opacity=".92"/>
                 <g class="plane" stroke-linejoin="round"><path d="M102 24L179 6L152 55L133 36Z" fill="#fff"/><path d="M127 34L178 6L139 39L122 54Z" fill="#bedff4"/><path d="M122 54L139 39L144 43Z" fill="#86bbd7"/></g>
                </svg>
+                <svg class="bells" viewBox="0 0 88 88" fill="none" aria-hidden="true">
+                  <g stroke-linecap="round" stroke-linejoin="round">
+                    <g class="bell-pair" stroke="#bd6a26" stroke-width="1.4">
+                      <circle cx="22" cy="60" r="5" fill="#e29038"/>
+                      <circle cx="57" cy="70" r="5" fill="#e29038"/>
+                      <path d="M6 50Q16 50 23 33C32 16 54 28 45 45Q36 61 41 68Z" fill="#ffc558"/>
+                      <path d="M6 49L42 66Q42 75 35 71L4 56Q0 54 6 49Z" fill="#ffe999"/>
+                      <path d="M43 30C55 22 66 32 67 45Q69 59 78 62L39 73Q45 65 39 51Q33 37 43 30Z" fill="#ffd476"/>
+                      <path d="M38 70L77 59Q84 64 78 67L40 77Q34 77 38 70Z" fill="#fff0af"/>
+                      <path d="M49 35Q43 38 46 50M28 35L22 46" stroke="#fff4b6" stroke-width="4"/>
+                    </g>
+                    <path d="M45 22Q26 -2 18 11Q5 30 45 22Q70 -6 74 12Q81 32 45 22Z" fill="#f34d51" stroke="#ac2b39" stroke-width="2"/>
+                    <path d="M44 22Q32 30 22 28M45 22Q52 38 66 31" stroke="#e63644" stroke-width="6"/>
+                    <circle cx="45" cy="21" r="6" fill="#ff7060"/>
+                    <path d="M8 19v10M3 24h10M78 35v9M74 39h8" stroke="#ffe498" stroke-width="2.5"/>
+                  </g>
+                </svg>
               </h1>
             </section>
             <div id="messages" aria-live="polite"></div>
@@ -217,18 +235,18 @@
               <button class="picker-trigger" id="model-trigger" type="button" aria-label="选择模型" aria-expanded="false" aria-controls="model-popover" disabled>
                 <span id="model-trigger-name">加载模型…</span><i class="icon-chevron-down" aria-hidden="true"></i>
               </button>
-              <button class="picker-trigger" id="effort-trigger" type="button" aria-label="选择推理强度" title="推理强度" aria-expanded="false" aria-controls="model-popover" hidden>
+              <button class="picker-trigger" id="effort-trigger" type="button" lang="en" aria-label="Reasoning effort" title="Reasoning effort" aria-expanded="false" aria-controls="model-popover" hidden>
                 <i class="icon-brain" aria-hidden="true"></i><span id="model-trigger-effort"></span><i class="icon-chevron-down" aria-hidden="true"></i>
               </button>
-              <section class="model-popover popover" id="model-popover" aria-label="模型与推理强度" hidden>
-                <div class="reasoning-panel" id="reasoning-panel">
+              <section class="model-popover popover" id="model-popover" aria-label="Model and reasoning effort" hidden>
+                <div class="reasoning-panel" id="reasoning-panel" lang="en">
                   <div class="reasoning-heading">
-                    <strong>推理强度</strong>
+                    <strong id="reasoning-label">Reasoning effort</strong>
                     <span id="reasoning-current"></span>
                   </div>
                   <div class="reasoning-scale" id="reasoning-scale">
                     <div class="reasoning-ticks" id="reasoning-ticks" aria-hidden="true"></div>
-                    <input id="reasoning-slider" type="range" min="0" step="1" aria-label="推理强度">
+                    <input id="reasoning-slider" type="range" min="0" step="1" aria-labelledby="reasoning-label">
                   </div>
                   <div class="reasoning-endpoints" id="reasoning-endpoints" aria-hidden="true"></div>
                 </div>
@@ -280,12 +298,20 @@
         </button>
       </div>
       <div id="corners" class="paper-row">
-          <button id="tidy" class="paper-row" aria-controls="papers" title="隐藏或显示便签"><i class="icon-eye-off"></i>收起便签</button>
+        <div class="holiday-controls">
+          <button type="button" id="christmas-toggle" class="paper-row" aria-pressed="false">
+            <i class="icon-tree-pine" aria-hidden="true"></i>圣诞夜
+          </button>
+          <button type="button" id="snow-toggle" title="暂停动效" aria-label="暂停动效" hidden>
+            <i class="icon-pause" aria-hidden="true"></i>
+          </button>
+        </div>
+        <button type="button" id="tidy" class="paper-row" aria-controls="papers" title="隐藏或显示便签"><i class="icon-eye-off"></i>收起便签</button>
       </div>
     </section>
     <section class="space-view" id="workspace-view" aria-labelledby="workspace-title" hidden>
       <div class="space-container">
-        <header class="space-hero">
+        <div class="space-hero">
           <h1 id="workspace-title" tabindex="-1"><span id="space-heading">我的空间</span>
             <picture>
               <source media="(prefers-reduced-motion: reduce)" srcset="/bilu-knead-still.webp">
@@ -293,12 +319,12 @@
             </picture>
           </h1>
           <div class="space-actions">
-            <a class="space-back" id="open-admin" href="/admin" target="_blank" rel="noopener" hidden>
+            <a class="space-back" id="open-admin" aria-label="管理面板" title="管理面板" href="/admin" target="_blank" rel="noopener" hidden>
               <i class="icon-shield-check" aria-hidden="true"></i>管理面板
             </a>
             <button class="space-back" id="close-workspace" type="button"><i class="icon-arrow-left" aria-hidden="true"></i>返回对话</button>
           </div>
-        </header>
+        </div>
         <details class="space-card archive-directory" id="library">
           <summary><i class="icon-folder-open"></i>我的文件<i class="icon-chevron-down"></i></summary>
           <div class="library-content">
@@ -386,11 +412,12 @@
               <select id="theme-select" aria-label="页面主题">
                 <option value="garden">海风 · 日间</option>
                 <option value="night">海风 · 夜间</option>
+                <option value="christmas">圣诞 · 雪夜</option>
                 <option value="mint">薄荷白</option>
               </select>
             </header>
             <label><span>模型</span><select id="workspace-model" disabled></select></label>
-            <label><span>推理强度</span><select id="workspace-effort" disabled></select></label>
+            <label lang="en"><span>Reasoning effort</span><select id="workspace-effort" disabled></select></label>
             <p class="space-card-note">应用于接下来发送的消息。</p>
           </section>
         </div>

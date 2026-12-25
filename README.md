@@ -17,9 +17,11 @@ For a container or a LAN deployment, set `BIND_HOST=0.0.0.0` and set `APP_ORIGIN
 
 ## Home and navigation
 
-**首页** starts a fresh draft. Conversations fill the window with a single toolbar. The history sidebar starts collapsed unless you previously chose to keep it open. The cards prioritize pending work, recent conversations and the latest file. Cards marked **灵感** insert editable suggestions and never send a message. Use **对话** for history, **文件** for the library, and the profile initial for **我的空间**. The sun or moon switches the scene. The plain mint theme remains available in preferences.
+**首页** starts a fresh draft. The cards prioritize pending work, recent conversations and the latest file. Cards marked **灵感** insert editable suggestions and never send a message. **对话** opens the full-window chat directly. A home draft opens in a new chat. Otherwise the last visited or most recent available conversation resumes. Use the sidebar button for history, **文件** for the library, and the profile initial for **我的空间**. The sun or moon switches the scene. The plain mint theme remains available in preferences.
 
 **文件** opens `/workspace?view=files`. Desktop previews share the window with the conversation or file list. Narrow layouts switch between views. For uploaded Markdown and plain text, the pencil edits an in-memory copy. Download the copy before reloading or logging out. The original file remains unchanged.
+
+**我的空间** also fills the window. Select **圣诞夜** at the lower left of the home page or choose **圣诞 · 雪夜** in preferences. The theme and the animation pause setting are saved in this browser. Snow and lighting effects run only on the visible home page and respect the system's reduced motion setting.
 
 ## How it works
 

@@ -78,10 +78,10 @@ export function syncPage() {
     : $('#welcome').classList.contains('hidden') ? 'chat' : 'home';
   if (app.dataset.page === page) return;
   app.dataset.page = page;
-  // In a thread the navigation shares the title row, leaving the full
-  // viewport to the conversation and its optional file pane.
+  // Both full-window views share their title row with the global navigation.
   const header = $('.sea-header');
   if (page === 'chat') $('.topbar').append(header);
+  else if (page === 'workspace') $('.space-hero').append(header);
   else if (header.parentElement !== app) app.prepend(header);
   const selected = { home: 'home', history: 'talk', chat: 'talk', files: 'files', workspace: 'profile' }[page];
   for (const id of ['home', 'talk', 'files', 'profile']) {

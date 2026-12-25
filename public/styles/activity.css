@@ -18,7 +18,7 @@
   --activity-stripe: #e6d4c7;
   --activity-surface: #fff8ef;
 }
-:root[data-theme="night"] .activity {
+:root:is([data-theme="night"], [data-theme="christmas"]) .activity {
   --activity-ink: #c3c5db;
   --activity-subtle: #a3a8c6;
   --activity-pulse: #ff8dad;

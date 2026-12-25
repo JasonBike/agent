@@ -39,13 +39,6 @@ export function createSidebar({ commands: { reset } }) {
   compactLayout.addEventListener('change', () => updateSidebar());
   $('#open-sidebar').addEventListener('click', () => toggleSidebar(true));
   $('#close-sidebar').addEventListener('click', () => toggleSidebar(false));
-  $('#sea-talk').addEventListener('click', () => {
-    if (sidebar.classList.contains('open')) toggleSidebar(false);
-    else if (compactLayout.matches || $('#app').dataset.page !== 'chat' || !$('#preview').hidden) {
-      updateSidebar(true);
-      if (!compactLayout.matches) $('#history-search').focus();
-    } else toggleSidebar(!sidebarCollapsed);
-  });
 
   document.addEventListener('keydown', (event) => {
     if (!session.currentUser || event.defaultPrevented || event.isComposing || $('dialog[open]')) return;

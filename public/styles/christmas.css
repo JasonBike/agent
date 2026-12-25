@@ -1,0 +1,88 @@
+.holiday-wish, .bells { display: none; }
+.holiday-controls { display: flex; gap: 8px; margin-right: auto; }
+#corners #christmas-toggle {
+  background: #a82838eb;
+  color: #fff8e8;
+  border: 1px solid #ffedc67a;
+  text-shadow: 0 1px 3px #54121b66;
+}
+#corners #christmas-toggle:hover { background: #8b2231; }
+#corners #christmas-toggle i { color: #ffe0a0; font-size: 15px; }
+#corners #snow-toggle { padding: 7px; display: grid; place-items: center; }
+#corners #snow-toggle i { font-size: 14px; }
+#snowfall { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; }
+
+:root[data-theme="christmas"] {
+  --ink: #fff6e5;
+  --secondary: #d7e7ea;
+  --muted: #abc1c7;
+  --accent: #ffca77;
+  --accent-ink: #ffdb94;
+  --button-start: #ef5b55;
+  --button-end: #bd273f;
+  --sky: #061a38;
+  --surface: #11293a;
+  --card: #11293a;
+  --sidebar: #102332;
+  --base: #0c2030;
+  --line: #315061;
+  --tint: #1a3947;
+  --wash: #284856;
+  --emphasis: #506260;
+  --focus: #f2ba70;
+  --chart-input: #ffbf65;
+  --chart-output: #60c6ba;
+  --shadow-tint: #020f1f30;
+}
+[data-theme="christmas"] .holiday-wish { display: inline; }
+[data-theme="christmas"] :is(.fly, #greet) { display: none; }
+[data-theme="christmas"] #greet-name { color: #ffe0a3; }
+[data-theme="christmas"] .stroke path { fill: #f6665e; }
+[data-theme="christmas"] .bells {
+  display: block;
+  position: absolute;
+  left: calc(100% + .33em);
+  width: 1.38em;
+  top: -10%;
+  filter: drop-shadow(0 6px 10px #b8482633);
+}
+[data-theme="christmas"] .bell-pair {
+  transform-origin: 45px 21px;
+  animation: jingle 5.6s ease-in-out infinite;
+}
+@keyframes jingle {
+  0%, 24%, 100% { transform: none; }
+  5% { transform: rotate(-12deg); }
+  10% { transform: rotate(9deg); }
+  15% { transform: rotate(-6deg); }
+  20% { transform: rotate(3deg); }
+}
+[data-theme="christmas"] .app.snow-paused .bell-pair { animation-play-state: paused; }
+[data-theme="christmas"] .app[data-page="home"] .composer {
+  background: #10253bf5;
+  border-color: #ffe4b460;
+  box-shadow: 0 15px 50px #06173135, inset 0 1px #ffebc213;
+}
+[data-theme="christmas"] .app[data-page="home"] .composer:focus-within {
+  border-color: #ffdc9f;
+  box-shadow: 0 0 0 3px #ffe4b41a, 0 14px 40px #04183950;
+}
+[data-theme="christmas"] .sea-header nav [aria-current] { color: #8f2636; background: #fff1d5; }
+[data-theme="christmas"] .sea-header #sea-profile { background: #a82740; color: #ffebca; border-color: #ffdc9e; }
+[data-theme="christmas"] .photo .print { background-image: linear-gradient(#08182d55,transparent 45%), var(--scene); }
+[data-theme="christmas"] .note { background: linear-gradient(130deg,#ffe8c9,#ffceaf); }
+[data-theme="christmas"] .note .tape { background: repeating-linear-gradient(45deg,#c73343e0 0 7px,#ffefdcde 7px 14px); }
+[data-theme="christmas"] .page strong { background: linear-gradient(transparent 68%,#a8d9c3 68% 95%,transparent 95%); }
+[data-theme="christmas"] .page .caption { color: #1a6a4f; }
+@media (max-width: 690px) {
+  [data-theme="christmas"] .welcome h1 { font-size: clamp(23px, 6.5vw, 35px); }
+  [data-theme="christmas"] #greet-name { max-width: 27vw; }
+  [data-theme="christmas"] .bells { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="christmas"] .bell-pair { animation: none; }
+}
+
+@media (max-width: 690px) and (max-height: 620px) {
+  [data-theme="christmas"] [data-page="home"] #input:placeholder-shown { min-height: 32px; max-height: 32px; }
+}

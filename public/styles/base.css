@@ -63,7 +63,7 @@
   --scene: url("/bilu-garden.webp");
 }
 
-:root[data-theme="night"] {
+:root:is([data-theme="night"], [data-theme="christmas"]) {
   color-scheme: dark;
   --ink: #edf6ff;
   --secondary: #bfd3ec;

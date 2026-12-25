@@ -17,7 +17,7 @@
   max-height: max(315px, calc(100cqh - var(--bottom-inset) - 32px));
 }
 .confirm-head, .confirm-tabs, .confirm-footer, .confirm-error { flex-shrink: 0; }
-:root[data-theme="night"] .approval-card {
+:root:is([data-theme="night"], [data-theme="christmas"]) .approval-card {
   --confirm: #8ad7ff;
   --confirm-edge: #47617c;
   --confirm-tint: #293f5a;

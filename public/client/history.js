@@ -12,6 +12,18 @@ export function createHistory({
   let historyListRequest = null;
   let historyNextOffset = null;
   let historySearchTimer = null;
+  let lastOpenedId = null;
+  let recent = [];
+
+  function resumeId() {
+    // A search result or a pinned row need not be the most recent visit.
+    if (recent.some((item) => item.id === lastOpenedId)) return lastOpenedId;
+    let newest;
+    for (const item of recent) {
+      if (!newest || (item.updatedAt ?? item.createdAt) > (newest.updatedAt ?? newest.createdAt)) newest = item;
+    }
+    return newest?.id;
+  }
 
   async function loadHistoryPage({ more = false } = {}) {
     if (!session.currentUser || (more && historyNextOffset === null)) return;
@@ -55,7 +67,11 @@ export function createHistory({
     const history = $('#history');
     history.replaceChildren();
     const query = $('#history-search').value.trim().toLocaleLowerCase();
-    if (!query) home.update(session.conversations);
+    if (session.activeConversation) lastOpenedId = session.activeConversation.id;
+    if (!query) {
+      recent = session.conversations;
+      home.update(recent);
+    }
     let previousGroup;
     for (const conversation of session.conversations) {
       const group = query ? '搜索结果' : conversation.pinned ? '置顶' : '最近对话';
@@ -151,6 +167,8 @@ export function createHistory({
   });
 
   function clearHistory() {
+    lastOpenedId = null;
+    recent = [];
     historyListRequest?.abort();
     clearTimeout(historySearchTimer);
     historyNextOffset = null;
@@ -160,5 +178,5 @@ export function createHistory({
 
     pendingHistory.clear();
   }
-  return { loadHistoryPage, historyRow, renderHistory, clearHistory };
+  return { loadHistoryPage, historyRow, renderHistory, clearHistory, resumeId };
 }
