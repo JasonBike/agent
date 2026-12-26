@@ -121,13 +121,26 @@ function createStreams({ sessions, streams, pendingApprovals, historyTurns, hist
   }
 
   // The sidebar only needs live state, never the contents of background chats.
-  function activeReplies(ownerId) {
+  function activeReplies(ownerId, detailed = false) {
     const waiting = new Set(Array.from(pendingApprovals.values(), (approval) => approval.params.threadId));
     const replies = [];
-    for (const { conversation } of historyTurns.values()) {
-      if (conversation.ownerId === ownerId) {
-        replies.push({ id: conversation.id, waiting: waiting.has(conversation.threadId) });
+    for (const { conversation, reply, steps, ready } of historyTurns.values()) {
+      if (conversation.ownerId !== ownerId || ready) continue;
+      const row = { id: conversation.id, waiting: waiting.has(conversation.threadId) };
+      if (detailed) {
+        row.title = conversation.title;
+        row.started = reply.createdAt;
+        row.model = reply.model;
+        row.stepCount = steps.size;
+        row.writing = Boolean(reply.text);
+        row.steps = [];
+        for (const { event } of [...steps.values()].slice(-50)) {
+          // A tool's subject, arguments and raw output stay in the transcript.
+          const step = event ? activityStep(event) : { title: '思考过程', status: 'running' };
+          row.steps.push({ title: step.title, status: step.status, durationMs: step.durationMs });
+        }
       }
+      replies.push(row);
     }
     return replies;
   }

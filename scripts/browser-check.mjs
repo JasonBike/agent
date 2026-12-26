@@ -26,6 +26,11 @@ try {
       '--user-data-dir=' + app.dir + '/chrome',
       '--remote-debugging-port=0',
       '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-gpu',
+      '--use-mock-keychain',
+      '--password-store=basic',
+      '--no-proxy-server',
       '--disable-background-networking',
       'about:blank',
     ],
@@ -110,6 +115,10 @@ try {
   await click('.sea-actions .theme-trigger');
   assert(await js("document.documentElement.dataset.theme === 'night' && !document.querySelector('dialog[open]')"));
   await click('.sea-actions .theme-trigger');
+  await until("document.querySelector('#app').dataset.scene==='live'");
+  await js("const sky=document.getElementById('scene-weather');sky.value='rain';sky.dispatchEvent(new Event('change'))");
+  await until("document.querySelector('#app').dataset.weather==='rain'");
+  await js("sky.value='clear';sky.dispatchEvent(new Event('change'))");
   await click('#christmas-toggle');
   await until("document.documentElement.dataset.theme==='christmas' && !!document.querySelector('#christmas-scene')?.sheet");
   const motion = await js("!matchMedia('(prefers-reduced-motion: reduce)').matches");
@@ -257,6 +266,16 @@ try {
   assert.equal(await js("document.querySelector('.word-paper p:last-child del').textContent"), '50');
   await click('#close-preview');
   console.log('Word comparison and library passed.');
+  await click('#sea-tasks');
+  await until("document.querySelectorAll('#finished-tasks .task-row').length>=3");
+  await click('[data-desk="projects"]');
+  await until("!!document.querySelector('.project-editor input')");
+  await click('[data-desk="routines"]');
+  await click('#desk-routines .rt-head .rt-primary');
+  assert(await js("!document.querySelector('#desk-routines [name=enabled]').checked"));
+  await click('[data-desk="memory"]');
+  await until("!!document.querySelector('#desk-memory .rt-head')");
+  console.log('Desk navigation, task history and scheduler defaults passed.');
   assert.deepEqual(errors, []);
   console.log('Browser: reply, summary, report, approvals, navigation, unread and drafts passed.');
 } finally {

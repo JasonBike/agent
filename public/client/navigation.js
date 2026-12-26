@@ -8,6 +8,7 @@ import { closePreview } from '../preview.js';
 import { loadWorkspaceSummary, cancelWorkspace } from './workspace.js';
 
 export function createNavigation({
+  desk,
   composer,
   sidebar,
   viewport,
@@ -18,13 +19,15 @@ export function createNavigation({
   notifications,
   replies,
 }) {
-  async function openConversation(id, { focus = true, position, query, latest = false } = {}) {
+  async function openConversation(id, { focus = true, position, query, latest = false, readRevision } = {}) {
     if (navigationBlocked() || !session.currentUser) return;
     if (session.activeReply && session.activeConversationId === id) {
       if (!workspaceView.hidden) showWorkspacePage(false);
       sidebar.closeMobileSidebar();
       const row = locate(messages, position, query);
       if (row) viewport.jumpToQuestion(row);
+      else if (latest) viewport.jumpToAnswer();
+      if (row && readRevision) notifications.readThrough(id, readRevision);
       return;
     }
     session.historyLoading = true;
@@ -70,7 +73,6 @@ export function createNavigation({
     viewport.savePosition();
     const jumpToReply =
       latest || (!query && position == null && notifications.unread.get(id) === notifications.newReplyLabel);
-    notifications.updateUnread(id);
     replies.detachReply();
     $('#hint').textContent = '';
     session.activeConversation = result.conversation;
@@ -80,6 +82,7 @@ export function createNavigation({
     if (!workspaceView.hidden) showWorkspacePage(false);
     history.renderHistory();
     const view = transcript.renderTranscript(session.activeConversation, preservePosition, result.running);
+    desk.sync();
     sidebar.closeMobileSidebar();
     composer.restoreDraft();
     const row = locate(messages, position, query);
@@ -89,6 +92,9 @@ export function createNavigation({
     $('#chat-title').textContent = session.activeConversation.title;
     if (focus && !compactLayout.matches) input.focus({ preventScroll: true });
     if (view) void replies.reconnectReply(view);
+    if (row && readRevision) notifications.readThrough(id, readRevision);
+    else if (!view && (position == null || position === result.conversation.messages.length - 1))
+      notifications.readThrough(id, result.conversation.revision);
   }
 
   function reset({ focus = true } = {}) {
@@ -110,12 +116,16 @@ export function createNavigation({
     sidebar.closeMobileSidebar();
     $('#hint').textContent = '';
     composer.restoreDraft();
+    desk.sync();
     if (focus) input.focus();
   }
 
-  function showWorkspacePage(visible, { updateHistory = true, focus = false, files = false } = {}) {
+  function showWorkspacePage(visible, { updateHistory = true, focus = false, files = false, tab = 'usage' } = {}) {
     if (!session.currentUser) return;
-    const path = visible ? (files ? '/workspace?view=files' : '/workspace') : '/';
+    desk.select(visible && !files ? tab : 'usage');
+    tab = workspaceView.dataset.tab;
+    const viewName = files ? 'files' : tab === 'usage' ? '' : tab;
+    const path = visible ? '/workspace' + (viewName ? '?view=' + viewName : '') : '/';
     if (updateHistory && location.pathname + location.search !== path) window.history.pushState(null, '', path);
     if (visible) {
       viewport.savePosition();
@@ -147,6 +157,10 @@ export function createNavigation({
         archive.cancelArchive();
         if ($('#library').open) composer.library.refresh();
         else $('#library').open = true;
+      } else if (tab !== 'usage') {
+        cancelWorkspace();
+        archive.cancelArchive();
+        desk.show(tab);
       } else {
         syncWorkspacePreferences();
         composer.library.refresh();
@@ -205,6 +219,7 @@ export function createNavigation({
   window.addEventListener('popstate', () =>
     showWorkspacePage(location.pathname === '/workspace', {
       updateHistory: false, files: new URLSearchParams(location.search).get('view') === 'files',
+      tab: new URLSearchParams(location.search).get('view'),
     })
   );
 

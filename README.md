@@ -23,6 +23,20 @@ For a container or a LAN deployment, set `BIND_HOST=0.0.0.0` and set `APP_ORIGIN
 
 **我的空间** also fills the window. Select **圣诞夜** at the lower left of the home page or choose **圣诞 · 雪夜** in preferences. The theme and the animation pause setting are saved in this browser. Snow and lighting effects run only on the visible home page and respect the system's reduced motion setting.
 
+## Companion, tasks and projects
+
+Choose the scene and weather at the bottom of the home page. **跟随时间** uses your browser clock, changing at 05:00, 08:00, 17:00 and 19:00. Clear, rain and snow are visual effects. They do not request your location. The original illustrations remain under **海风原画**. Move your pointer near Bilu or stroke the top of its head. On a clear coast, tap the sea to look for the whale. Use the pause button or your operating system's reduced motion setting to limit animation.
+
+In the animated coastal scenes, tap or drag the fish, feather wand or yarn ball, or tap a paw for a high five. Leave the home page visible with an empty draft for about eight seconds and Bilu will start playing on its own. Typing, attaching a file, leaving the page or pausing motion interrupts play. These interactions run locally without a model call.
+
+**任务** opens the task center. View active turns, elapsed time, tool steps, requests for confirmation and completed results. Select a task to open its conversation. Each new finished turn records its own deliverables with independent file IDs. **有产物** filters to those turns. The file library retains previous uploads and generated files. Older conversations are not scanned to populate the task center during installation. Archived conversations are hidden from tasks until restored.
+
+Unread replies are scoped to the web account. Viewing a reply acknowledges up to the loaded revision. An older browser cannot acknowledge newer work. When the web page is running, the task list checks for updates about every 2.5 seconds while busy and every 15 seconds when idle. Desktop completion alerts require browser support, an open page and explicit permission.
+
+In **我的空间**, **项目** groups conversations and files. A conversation or file belongs to at most one project. New output is grouped with the conversation's current project. Project instructions are supplied on subsequent turns, while file contents are only sent when explicitly attached. Removing a project preserves its conversations and files. **记忆** stores only preferences the user enters. Enabled entries accompany future chat turns and scheduled prompts. Disabling or deleting a preference does not erase previous model context. Keep credentials and sensitive information out of these fields.
+
+**定时** supports one-off, daily and weekly schedules. New schedules start paused unless the user opts into model usage. Each execution opens its own conversation under the plan owner's account using the default model, normal limits and existing approval process. The Node service must remain running. Recurring schedules use the server's local clock. After downtime only one missed occurrence per plan is run, with no automatic replay of ambiguous interrupted calls. Pausing or removing a plan does not cancel a turn already started.
+
 ## How it works
 
 The Node server starts the official codex app-server over stdio and speaks its JSON-RPC protocol. The browser sends a prompt to the local server. App-server creates or resumes a Codex thread, streams thread events through Server-Sent Events, and can send command or file-change approval requests to the browser. Approve and Reject send the corresponding JSON-RPC response back to the pending app-server request. Conversation titles are read from Codex thread metadata and follow app-server name updates.

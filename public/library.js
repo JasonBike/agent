@@ -1,5 +1,6 @@
 import { preview } from './preview.js';
 import { compareFiles } from './review.js';
+import { chooseProject } from './client/projects.js';
 
 const $=selector=>document.querySelector(selector);
 const directory=$('#library');
@@ -50,6 +51,11 @@ export function installLibrary(attach) {
     const icon=document.createElement('i');
     icon.className='icon-'+(file.extension==='.docx'?'file-text':file.mime.startsWith('image/')?'image':'file');
     item.append(icon,name);
+    const project=control('所属项目','folder-open',()=>chooseProject('file',file.id,project));
+    project.dataset.conversationMenu='';
+    project.setAttribute('aria-expanded','false');
+    project.setAttribute('aria-controls','conversation-menu');
+    item.append(project);
     if(comparable(file)) item.append(control('版本对比','git-compare',()=>{
       notice.textContent='';
       if(!base) return setBase(file);

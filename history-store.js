@@ -1,3 +1,6 @@
+import { createTaskStore } from './backend/storage/tasks.js';
+import { createProjectStore } from './backend/storage/projects.js';
+import { createRoutineStore } from './backend/storage/routines.js';
 import { createInputHistory } from './backend/storage/inputs.js';
 import { schema } from './backend/storage/schema.js';
 import { createLibrary } from './backend/storage/library.js';
@@ -20,6 +23,9 @@ export async function openHistoryStore(dataDirectory) {
   const { indexFile, methods: library } = createLibrary(db, transaction);
   const { contributions, updateContributions, keepUsage, methods: analytics } = createAnalytics(db);
   const checkpoints = createCheckpoints(db);
+  const tasks = createTaskStore(db);
+  const desk = createProjectStore(db, transaction);
+  const routines = createRoutineStore(db, transaction);
   const metadata = `COALESCE(p.title, c.title) AS title, p.title IS NOT NULL AS customTitle,
     COALESCE(p.pinned, 0) AS pinned, COALESCE(p.archived, 0) AS archived, COALESCE(p.locked, 0) AS locked,
     h.token AS shareToken`;
@@ -63,14 +69,15 @@ export async function openHistoryStore(dataDirectory) {
   const searchInsert = db.prepare('INSERT INTO search_index (rowid, owner, content) VALUES (?, ?, ?)');
   const ownedThread = db.prepare('SELECT 1 FROM conversations WHERE owner = ? AND thread = ? LIMIT 1');
 
-  function writeConversation(conversation, indexText, recover) {
+  function writeConversation(conversation, indexText, recover, projectId) {
     const { id, threadId, title, createdAt, updatedAt, revision, messages } = conversation;
     const owner = conversation.ownerId || '';
     if (wasDeleted.get(owner, id)) return;
     const previous = findStats.get(owner, id);
     if (recover && previous && previous.revision >= revision) return;
     const stats = contributions(messages);
-    updateContributions(owner, previous ? JSON.parse(previous.stats) : null, stats);
+    const previousStats = previous ? JSON.parse(previous.stats) : null;
+    updateContributions(owner, previousStats, stats);
     const body = JSON.stringify(messages);
     const values = [threadId, title, createdAt, updatedAt, revision, body, JSON.stringify(stats)];
     let rowId;
@@ -79,13 +86,20 @@ export async function openHistoryStore(dataDirectory) {
       update.run(...values, rowId);
       if (indexText) searchDelete.run(rowId);
     } else rowId = insert.run(owner, id, ...values).lastInsertRowid;
+    if (!previous && projectId) desk.attachChat(owner, id, projectId);
     checkpoints.remove(rowId);
     if (indexText) {
       indexConversation(rowId, owner, previous?.customTitle || title, messages);
+      // Only a running -> final transition creates unread work. Later PATCHes
+      // to the same assistant message cannot make a read answer unread.
+      const completed = (previousStats?.status === 'running' || recover) && tasks.record(rowId, conversation);
+      const project = completed && messages.at(-1).attachments?.length && desk.projectFor(owner, id);
       for (const message of messages) {
         if (message.inherited || message.role !== 'assistant') continue;
-        for (const file of message.attachments || [])
-          indexFile(owner, file, 'generated', message.createdAt || updatedAt);
+        for (const file of message.attachments || []) {
+          const inserted = indexFile(owner, file, 'generated', message.createdAt || updatedAt);
+          if (inserted && project && message === messages.at(-1)) desk.attachFile(owner, file.id, project.id);
+        }
       }
     }
   }
@@ -143,6 +157,7 @@ export async function openHistoryStore(dataDirectory) {
   }
 
   return {
+    tasks, desk, routines,
     ...analytics,
     ...library,
     recentInputs: createInputHistory(db),
@@ -181,9 +196,9 @@ export async function openHistoryStore(dataDirectory) {
         );
       }
     },
-    save(conversations, { indexText = true, recover = false } = {}) {
+    save(conversations, { indexText = true, recover = false, projectId = null } = {}) {
       transaction(() => {
-        for (const conversation of conversations) writeConversation(conversation, indexText, recover);
+        for (const conversation of conversations) writeConversation(conversation, indexText, recover, projectId);
       });
     },
     get(ownerId, id) {

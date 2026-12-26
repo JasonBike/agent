@@ -59,6 +59,7 @@ function createDashboard({ historyStore, historyTurns, jokeUsers, transientChats
     const error =
       transient && limits.daily ? '当前账号已启用预算，请使用有记录的对话。' : checkLimits(limits, running);
     if (!error) return false;
+    if (!response) throw Object.assign(new Error(error), { routineLimit: error });
     response.writeHead(429, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error }));
     return true;
   }

@@ -16,6 +16,7 @@ import { createChat } from './backend/chat.js';
 import { createConversations } from './backend/conversations.js';
 import { createUploads } from './backend/uploads.js';
 import { createRouter } from './backend/router.js';
+import { createRoutines } from './backend/routines.js';
 import http from 'node:http';
 
 async function main() {
@@ -56,6 +57,7 @@ async function main() {
     recordTurnUsage: createUsageRecorder(streams),
   });
   const chat = createChat({ ...runtime, ...streams, ...turns, ...catalog, ...dashboard });
+  const routines = createRoutines({ ...runtime, ...chat });
   const conversations = createConversations(runtime);
   const uploads = createUploads(runtime);
   const route = createRouter({
@@ -67,6 +69,7 @@ async function main() {
     ...dashboard,
     ...jokes,
     ...chat,
+    handleRoutines: routines.handleRoutines,
     ...conversations,
     ...uploads,
   });
@@ -78,8 +81,12 @@ async function main() {
   }
 
   const server = http.createServer(route);
-  server.listen(port, bindHost, () => console.log(`Codex assistant listening on ${bindHost}:${port}`));
+  server.listen(port, bindHost, () => {
+    console.log(`Codex assistant listening on ${bindHost}:${port}`);
+    void routines.start().catch(error => console.error('Could not start scheduled tasks:', error.message));
+  });
   const shutdown = () => {
+    routines.stop();
     server.close();
     client.close();
   };

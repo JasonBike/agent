@@ -74,6 +74,7 @@
     <nav aria-label="主导航">
       <button type="button" id="sea-home" title="首页" aria-current="page"><i class="icon-house"></i>首页</button>
       <button type="button" id="sea-talk" title="对话"><i class="icon-messages-square"></i>对话</button>
+      <button type="button" id="sea-tasks" title="任务中心" aria-label="任务中心"><i class="icon-list-checks"></i>任务<span id="task-badge" hidden></span></button>
       <button type="button" id="sea-files" title="文件"><i class="icon-folder-closed"></i>文件</button>
     </nav>
     <div class="sea-actions">
@@ -212,6 +213,7 @@
         <button class="new-content" id="new-content" type="button" aria-controls="chat-scroll" title="跳到最新消息" hidden>
           <span aria-live="polite">有新内容</span><i class="icon-arrow-down" aria-hidden="true"></i>
         </button>
+        <div id="project-strip"></div>
         <form class="composer" id="form">
           <div class="quote-card" id="draft-quote" hidden>
             <div class="quote-body" aria-live="polite">
@@ -298,6 +300,7 @@
         </button>
       </div>
       <div id="corners" class="paper-row">
+        <div id="scene-controls"></div>
         <div class="holiday-controls">
           <button type="button" id="christmas-toggle" class="paper-row" aria-pressed="false">
             <i class="icon-tree-pine" aria-hidden="true"></i>圣诞夜
@@ -324,6 +327,51 @@
             </a>
             <button class="space-back" id="close-workspace" type="button"><i class="icon-arrow-left" aria-hidden="true"></i>返回对话</button>
           </div>
+        </div>
+        <nav id="desk-nav" aria-label="工作区">
+          <button data-desk="tasks"><i class="icon-list-checks"></i>任务</button>
+          <button data-desk="projects"><i class="icon-folders"></i>项目</button>
+          <button data-desk="routines"><i class="icon-clock"></i>定时</button>
+          <button data-desk="memory"><i class="icon-book-heart"></i>记忆</button>
+          <button data-desk="usage"><i class="icon-chart-no-axes-column"></i>概览</button>
+        </nav>
+        <div id="desk-pane" hidden>
+          <section id="desk-tasks" hidden aria-label="任务中心">
+            <div class="tasks-intro">
+              <div>
+                <h2>任务进度</h2>
+                <p id="task-live-count" aria-live="polite"></p>
+              </div>
+              <button type="button" class="space-back" id="task-alerts"><i class="icon-bell"></i>完成通知</button>
+              <button class="tool-button" type="button" title="刷新任务" aria-label="刷新任务" id="task-refresh"><i class="icon-refresh-cw"></i></button>
+            </div>
+            <div id="live-tasks"></div>
+            <div class="tasks-bar">
+              <h2>最近任务</h2>
+              <div id="task-filters" role="group" aria-label="筛选任务">
+                <button data-filter="" aria-pressed="true">全部</button>
+                <button data-filter="unread">未读</button>
+                <button data-filter="files">有产物</button>
+                <button data-filter="error">失败</button>
+                <button data-filter="interrupted">已停止</button>
+              </div>
+            </div>
+            <div id="finished-tasks"></div>
+            <div id="tasks-empty" hidden>
+              <picture>
+                <source media="(prefers-reduced-motion: reduce)" srcset="/bilu-sleep-still.webp">
+                <img src="/bilu-sleep.webp" width="140" height="75" loading="lazy" alt="">
+              </picture>
+              <strong>每一轮的成果都留在这里</strong>
+              <p>新完成的任务会带上耗时、步骤和生成的文件。更早的产物仍可在文件库查看。</p>
+              <div><button id="tasks-start" class="space-back">发起任务</button><button id="tasks-files" class="space-back">打开文件库</button></div>
+            </div>
+            <p id="task-status" role="status"></p>
+            <button class="history-more" type="button" id="task-more" hidden>加载更多</button>
+          </section>
+          <section id="desk-projects" hidden></section>
+          <section id="desk-routines" hidden></section>
+          <section id="desk-memory" hidden></section>
         </div>
         <details class="space-card archive-directory" id="library">
           <summary><i class="icon-folder-open"></i>我的文件<i class="icon-chevron-down"></i></summary>

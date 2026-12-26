@@ -23,7 +23,6 @@
     .reading { display: none; }
     :host([data-pose="thinking"]) .reading { display: inline; }
     :host([data-pose="thinking"]) .face { animation-duration: 2.7s; }
-    :host([data-pose="thinking"]) .look { transform: translate(-3px, -7px); }
     :host([data-pose="waiting"]) .question { display: inline; animation: ask 1.25s ease-in-out infinite; }
     :host([data-pose="waiting"]) .face { animation: none; transform: rotate(7deg); }
     :host([data-pose="waiting"]) .eye { animation: none; transform: scale(1.14); }
@@ -55,6 +54,191 @@
     @keyframes ask { 50% { transform: translateY(-17px); } }
     @keyframes love { from { opacity: 0; } 20%, 65% { opacity: 1; } to { transform: translateY(-88px); opacity: 0; } }
     @keyframes wag { 50% { transform: rotate(23deg); } }
+    /* The full-size companion shares this rig with the small reply avatars. */
+    * { animation-play-state: var(--bilu-play, running) !important; }
+    .stage, .butterfly, .snore, .magnifier, .yawn { display: none; }
+    :host([data-stage]) .stage { display: inline; }
+    :host([data-stage]) .stars { display: none; }
+    :host([data-stage]) .tail { display: inline; transform-origin: 375px 411px; animation: swish 3.7s ease-in-out infinite; }
+    :host([data-stage]) .ribbon { transform-origin: 356px 350px; animation: waft 3s ease-in-out infinite; }
+    .parasol, .snow-cap { display: none; }
+    :host([data-stage]) .parasol { display: var(--bilu-rain, none); transform-origin: 155px 404px; animation: shelter 5.5s ease-in-out infinite; }
+    :host([data-stage]) .snow-cap { display: var(--bilu-snow, none); }
+    :host([data-stage]) .grass { transform-origin: 257px 459px; animation: rustle 4s ease-in-out infinite; }
+    :host([data-stage]) .collar { display: none; }
+    :host([data-stage]) .body { transform-origin: 256px 428px; animation: breathe 3.6s ease-in-out infinite; }
+    .neck { transform-origin: 256px 321px; transition: transform .24s ease-out; }
+    :host([data-looking][data-pose="idle"]) .neck { transform: translateX(var(--lean)) rotate(var(--turn)); }
+    :host([data-looking][data-pose="idle"]) .face { animation-play-state: paused !important; }
+    :host([data-pose="waiting"]) .neck { transform: translateY(-13px); }
+    :host([data-pose="waiting"]) .ear { animation: flick 2.5s ease-in-out infinite; }
+    :host([data-pose="searching"]) .magnifier { display: inline; animation: search 3.3s ease-in-out infinite; }
+    :host([data-pose="searching"]) .face { animation: nod 1.65s ease-in-out infinite; }
+    :host([data-pose="searching"]) .look { transform: translate(-6px,5px); }
+    :host([data-pose="searching"]) .left .look { transform: translate(6px,5px); }
+    :host([data-pose="thinking"]) .look { transform: translateY(8px); }
+    :host([data-pose="thinking"]) .neck { transform: translateY(10px); }
+    :host([data-pose="thinking"]) .leaf { animation: turn 3.4s ease-in-out infinite; transform-origin: 256px 395px; }
+    :host([data-pose="pet"]) .smiling, :host([data-pose="stretch"]) .smiling,
+    :host([data-pose="yawn"]) .closed, :host([data-pose="yawn"]) .yawn,
+    :host([data-pose="sleeping"]) .snore { display: inline; }
+    :host([data-pose="pet"]) .eye, :host([data-pose="stretch"]) .eye, :host([data-pose="yawn"]) .eye { display: none; }
+    :host([data-pose="pet"]) .heart { display: inline; animation: love 1.3s ease-out both; }
+    :host([data-pose="pet"]) .face { animation: nuzzle 1.6s ease-in-out both; }
+    :host([data-pose="pet"]) .tail, :host([data-pose="happy"]) .tail { animation: wag .62s ease-in-out infinite; }
+    :host([data-pose="sleeping"]) .neck { transform: translateY(44px) rotate(-10deg); }
+    :host([data-pose="sleeping"]) .tail { animation-duration: 7.1s; }
+    .snore path { animation: float-up 3.2s ease-out infinite; }
+    .snore path + path { animation-delay: -1.6s; }
+    :host([data-pose="yawn"]) .face { animation: nod 2.1s ease-in-out; }
+    .yawn { transform-origin: 0px 54px; animation: open-mouth 2.1s ease-in-out forwards; }
+    :host([data-pose="stretch"]) .face { animation: extend 1.65s ease-in-out both; }
+    :host([data-pose="stretch"]) .paw { transform-origin: 107px 424px; animation: reach 1.65s ease-in-out both; }
+    :host([data-pose="happy"]) .rig { animation: celebrate 1.6s ease-in-out both; }
+    :host([data-pose="happy"]) .paw { transform-origin: 107px 424px; animation: reach 1.6s ease-in-out both; }
+    :host([data-pose="chase"]) .butterfly { display: inline; animation: hunt 4.3s ease-in-out both; }
+    :host([data-pose="chase"]) .face { animation: follow 4.3s ease-in-out both; }
+    :host([data-pose="chase"]) .paw.left { transform-origin: 107px 424px; animation: pounce 4.3s ease-in-out both; }
+    :host([data-pose="chase"]) .look { animation: track 4.3s ease-in-out both; }
+    .left .look { --direction: -1; }
+    .wings { animation: flutter .18s ease-in-out infinite alternate; }
+    @keyframes waft { 50% { transform: rotate(8deg); } }
+    @keyframes shelter { 50% { transform: rotate(-3deg); } }
+    @keyframes rustle { 50% { transform: skewX(-8deg); } }
+    @keyframes swish { 0%,100% { transform: rotate(-9deg); } 50% { transform: rotate(12deg); } }
+    @keyframes breathe { 50% { transform: scale(1.015,1.045); } }
+    @keyframes search { 0%,100% { transform: translate(0,0); } 55% { transform: translate(-43px,32px) rotate(-9deg); } }
+    @keyframes turn { 0%,65% { transform: scaleX(1); } 93%,100% { transform: scaleX(-1); } }
+    @keyframes nuzzle {
+      0%,100% { transform: none; } 22%,67% { transform: translateY(-9px) rotate(-10deg); }
+      44%,84% { transform: translateY(-15px) rotate(5deg); }
+    }
+    @keyframes float-up { 0% { opacity: 0; } 26%,62% { opacity: 1; } 100% { opacity: 0; transform: translate(42px,-91px); } }
+    @keyframes open-mouth { 0%,100% { transform: scale(.01); } 42%,62% { transform: scale(1); } }
+    @keyframes extend { 0% { transform: translateY(37px) rotate(-8deg); } 37%,55% { transform: translateY(-22px) rotate(3deg); } 100% { transform: none; } }
+    @keyframes reach { 0%,100% { transform: none; } 35%,60% { transform: translate(14px,13px) rotate(14deg) scale(1.13); } }
+    @keyframes celebrate {
+      0%,65%,100% { transform: none; } 8% { transform: translateY(7px); }
+      24% { transform: translateY(-40px); } 41% { transform: translateY(5px); } 50% { transform: translateY(-6px); }
+    }
+    @keyframes hunt {
+      0% { opacity: 0; transform: translate(477px,154px) rotate(24deg); }
+      12% { opacity: 1; transform: translate(468px,67px) rotate(-15deg); }
+      27% { transform: translate(355px,9px) rotate(-28deg); }
+      45% { transform: translate(258px,87px) rotate(8deg); }
+      60% { transform: translate(56px,115px) rotate(-29deg); }
+      74% { transform: translate(88px,300px) rotate(17deg); }
+      81% { transform: translate(22px,219px) rotate(-30deg); opacity: 1; }
+      100% { transform: translate(-84px,82px) rotate(-18deg); opacity: 0; }
+    }
+    @keyframes follow {
+      0%,100% { transform: none; } 14%,25% { transform: rotate(9deg); }
+      44% { transform: translateY(-10px); } 61% { transform: rotate(-10deg); }
+      75% { transform: translate(-15px,10px) rotate(-19deg); } 85% { transform: rotate(-12deg); }
+    }
+    @keyframes track {
+      0%,100% { transform: none; } 12%,28% { transform: translate(calc(var(--direction,1) * 9px),-7px); }
+      45% { transform: translateY(-10px); } 61%,84% { transform: translate(calc(var(--direction,1) * -10px),4px); }
+    }
+    @keyframes pounce { 0%,64%,93%,100% { transform: none; } 77% { transform: translate(45px,-92px) rotate(32deg); } }
+    @keyframes flutter { to { transform: scaleX(.23); } }
+    /* Play poses are local to the large companion. Eyes keep their pointer
+       offsets while the shoulders crouch and the neck turns towards the toy. */
+    :host([data-stage][data-pose="snack"]) .eye,
+    :host([data-stage][data-pose="high-five"]) .eye { display: none; }
+    :host([data-stage][data-pose="snack"]) .smiling,
+    :host([data-stage][data-pose="snack"]) .tongue,
+    :host([data-stage][data-pose="high-five"]) .smiling { display: inline; }
+    :host([data-stage][data-pose="snack"]) .face { animation: munch 1550ms ease-in-out both; }
+    :host([data-stage][data-pose="snack"]) .tongue { transform-origin: 0 54px; animation: lick 1550ms ease-in-out both; }
+    :host([data-stage][data-pose="snack"]) .muzzle { transform-origin: 0 37px; animation: chew 1550ms ease-in-out both; }
+    :host([data-stage][data-pose="snack"]) .heart { display: inline; animation: love 1s .5s both; }
+    :host([data-stage][data-pose="snack"]) .paw { transform-origin: 107px 424px; animation: nibble 1550ms ease-in-out both; }
+    :host([data-stage][data-pose="snack"]) .tail { animation-duration: .78s; }
+    @keyframes munch {
+      0%,100% { transform: none; }
+      16%,38%,62% { transform: translateY(7px) rotate(-2deg); }
+      26%,50%,74% { transform: translateY(-4px) rotate(1deg); }
+      86% { transform: translateY(-8px) rotate(6deg); }
+    }
+    @keyframes chew {
+      0%,24%,47%,69%,100% { transform: none; }
+      14%,36%,58% { transform: scale(1.14,.78); }
+      80% { transform: scale(1,1.1); }
+    }
+    @keyframes lick {
+      0%,23%,46%,67%,100% { transform: scaleY(.1); }
+      13%,35%,57% { transform: scaleY(.96); }
+      82% { transform: rotate(-35deg) scaleY(1.05); }
+    }
+    @keyframes nibble {
+      0%,100% { transform: none; } 18%,68% { transform: translate(-20px,-23px) rotate(-14deg); }
+      44% { transform: translate(-23px,-15px) rotate(-7deg); }
+    }
+    :host([data-stage][data-pose="hunt"]) .neck { transform: translate(var(--lean, 0px),23px) rotate(var(--turn, 0deg)); }
+    :host([data-stage][data-pose="hunt"]) .face { animation: watch-toy .95s ease-in-out infinite; }
+    :host([data-stage][data-pose="hunt"]) .ear { animation: none; transform: rotate(12deg); }
+    :host([data-stage][data-pose="hunt"]) .tail { animation: ready-tail .58s ease-in-out infinite; }
+    :host([data-stage][data-pose="hunt"]) .body { animation: coil .96s ease-in-out infinite; }
+    :host([data-stage][data-pose="hunt"]) .eye { animation: none; transform: scale(1.1); }
+    @keyframes watch-toy { 0%,100% { transform: translateY(2px); } 50% { transform: translateY(12px); } }
+    @keyframes coil { 0%,100% { transform: scale(1.04,.91); } 50% { transform: scale(1.07,.87); } }
+    @keyframes ready-tail { 0%,100% { transform: rotate(-7deg); } 50% { transform: rotate(10deg); } }
+
+    /* A single mirrored arm rig. The shoulder is fixed at (350,377);
+       contact is (420,256) for a high-five or (440,205) for a swat. */
+    .gesture-arm { display: none; }
+    :host([data-stage][data-side="left"]) .gesture-arm { transform: scaleX(-1); }
+    :host([data-stage][data-pose="high-five"]) .gesture-arm { display: inline; --beat: 1250ms; }
+    :host([data-stage][data-pose="swat"]) .gesture-arm { display: inline; --beat: 600ms; }
+    :host([data-stage][data-pose="high-five"][data-side="left"]) .paw.left,
+    :host([data-stage][data-pose="swat"][data-side="left"]) .paw.left,
+    :host([data-stage][data-pose="high-five"]:not([data-side="left"])) .paw.right,
+    :host([data-stage][data-pose="swat"]:not([data-side="left"])) .paw.right { display: none; }
+    :host([data-stage][data-pose="high-five"]) .face { animation: high-five-nod 1250ms ease-in-out both; }
+    :host([data-stage][data-pose="swat"]) .neck { transform: translateX(var(--lean, 0px)) rotate(var(--turn, 0deg)); }
+    :host([data-stage][data-pose="swat"]) .face { animation: spring 600ms ease-in-out both; }
+    .shoulder { animation: offer var(--beat) ease-in-out both; transform: rotate(30deg); }
+    .arm-fur { animation: unfold var(--beat) ease-in-out both; }
+    .wrist { animation: lift var(--beat) ease-in-out both; transform: translateY(-141px); }
+    .palm { animation: spread var(--beat) ease-in-out both; transform: rotate(-20deg); }
+    .contact { opacity: 0; animation: clap-light var(--beat) ease-out both; }
+    :host([data-pose="swat"]) .shoulder { animation-name: strike; transform: rotate(27.6deg); }
+    :host([data-pose="swat"]) .arm-fur { animation-name: rush; transform: scaleY(1.38); }
+    :host([data-pose="swat"]) .wrist { animation-name: swipe; transform: translateY(-194px); }
+    :host([data-pose="swat"]) .contact { animation-delay: 60ms; }
+    @keyframes offer {
+      0%,100% { transform: rotate(164deg); } 30%,62% { transform: rotate(30deg); }
+      47% { transform: rotate(32deg); } 76% { transform: rotate(44deg); }
+    }
+    @keyframes unfold { 0%,100% { transform: scaleY(.35); } 30%,62% { transform: scaleY(1); } }
+    @keyframes lift { 0%,100% { transform: translateY(-49px); } 30%,62% { transform: translateY(-141px); } }
+    @keyframes spread {
+      0%,100% { transform: rotate(-164deg) scale(.72); }
+      32%,68% { transform: rotate(-20deg); }
+      47% { transform: rotate(-28deg) scale(1.07); }
+    }
+    @keyframes high-five-nod { 0%,100% { transform: none; } 34% { transform: translateY(-10px); } 53% { transform: translateY(5px); } }
+    @keyframes strike {
+      0%,100% { transform: rotate(164deg); } 11% { transform: rotate(156deg); }
+      40%,51% { transform: rotate(27.6deg); } 68% { transform: rotate(54deg); }
+    }
+    @keyframes rush {
+      0%,100% { transform: scaleY(.35); }
+      28%,72% { transform: scaleY(.67); }
+      40%,51% { transform: scaleY(1.38); }
+    }
+    @keyframes swipe {
+      0%,100% { transform: translateY(-49px); }
+      28%,72% { transform: translateY(-95px); }
+      40%,51% { transform: translateY(-194px); }
+    }
+    @keyframes spring { 0%,100% { transform: translateY(9px); } 12% { transform: translateY(16px); } 42% { transform: translateY(-17px); } }
+    @keyframes clap-light {
+      0%,26%,100% { opacity: 0; transform: scale(.88); }
+      36% { opacity: 1; transform: scale(1); }
+      60% { opacity: 0; transform: scale(1.21); }
+    }
     @media (prefers-reduced-motion: reduce) {
       * { animation: none !important; transition: none !important; }
       .look { transform: none !important; }
@@ -117,21 +301,51 @@
       <stop offset="0.5" stop-color="#ff7264"/>
       <stop offset="1" stop-color="#e74751"/>
     </linearGradient>
+    <linearGradient id="scarlet" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff7747"/>
+      <stop offset=".45" stop-color="#f04b2c"/>
+      <stop offset="1" stop-color="#bb2331"/>
+    </linearGradient>
     <linearGradient id="butter" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#fff58d"/>
       <stop offset="0.5" stop-color="#ffce55"/>
       <stop offset="1" stop-color="#ff8f31"/>
     </linearGradient>
   </defs>
-  <g stroke-linecap="round" stroke-linejoin="round">
+  <g class="rig" stroke-linecap="round" stroke-linejoin="round">
+    <g class="parasol" fill="#ffc446" stroke="#744729" stroke-width="5">
+      <path fill="none" stroke-width="14" d="M157 386Q147 414 179 413Q197 414 200 390L253 39"/>
+      <path fill="none" stroke="#ffc470" stroke-width="6" d="M157 386Q147 414 179 413Q197 414 200 390L253 39"/>
+      <path d="M250 -24V-39" fill="none" stroke-width="9"/>
+      <path d="M12 117C40 14 156 -28 250 -29C383 -29 482 39 500 135Q445 96 383 127Q331 92 256 120Q193 89 123 117Q74 86 12 117Z"/>
+      <path fill="#ff8b3b" stroke-width="3" d="M12 117C40 14 156 -28 250 -29Q134 19 123 117Q74 86 12 117ZM250 -29Q348 15 383 127Q331 92 256 120Z"/>
+      <path fill="none" stroke="#ffeba2" stroke-width="8" d="M108 43Q148 12 191 2M278 -15Q323 -8 365 15"/>
+      <circle cx="250" cy="-31" r="9"/>
+    </g>
     <g class="tail">
       <path d="M370 406Q468 401 449 304" fill="none" stroke="#713a25" stroke-width="49"/>
       <path d="M370 406Q468 401 449 304" fill="none" stroke="#ffa845" stroke-width="38"/>
       <path d="M405 379L427 409M431 340L469 333" fill="none" stroke="#d76923" stroke-width="16" stroke-linecap="butt"/>
     </g>
+    <g class="body">
     <path d="M110 421 Q119 257 254 269 Q382 262 402 422 Q256 430 110 421Z" fill="url(#crown)" stroke="#713a25" stroke-width="5.5"/>
     <path d="M169 342 Q177 415 256 422 Q333 417 344 342Z" fill="url(#bib)"/>
-    <g transform="translate(256 346) scale(1.12 1.12)">
+    <g class="stage">
+      <path fill="url(#bib)" stroke="#713a25" stroke-width="5" d="M140 421Q177 387 177 351Q258 386 339 351Q344 393 375 421Q276 470 140 421Z"/>
+      <g stroke="#892c29" stroke-width="5" fill="url(#scarlet)">
+        <g class="ribbon">
+          <path d="M337 351C394 357 406 255 497 315Q467 313 446 340Q419 370 337 351Z"/>
+          <path d="M345 352C397 307 476 358 488 389Q452 372 430 381Q377 398 345 352Z"/>
+          <path d="M391 350Q426 346 460 369M407 320Q447 294 471 312" fill="none" stroke="#ffab6a" stroke-width="4"/>
+        </g>
+        <path d="M139 314Q254 350 370 314Q388 344 359 372Q250 408 151 369Q127 357 139 314Z"/>
+        <path d="M165 361Q254 387 337 359" fill="none" stroke="#ff9d66" stroke-width="5"/>
+        <circle cx="254" cy="402" r="21" fill="url(#butter)" stroke="#874123"/>
+        <path d="M242 395Q247 387 255 388" stroke="#fffdb4" fill="none"/>
+        <path d="M254 412v8" stroke="#763825"/><circle cx="254" cy="410" r="3" fill="#763825" stroke="#763825"/>
+      </g>
+    </g>
+    <g class="collar" transform="translate(256 346) scale(1.12 1.12)">
       <g>
         <path d="M-87-13 Q-4 13 87-13 L84 9 Q0 46-84 9Z" fill="url(#collar)" stroke="#41283b" stroke-width="4"/>
         <g transform="translate(-69 1.57) rotate(-69) scale(0.77 0.77)">
@@ -245,6 +459,8 @@
         </g>
       </g>
     </g>
+    </g>
+    <g class="neck">
     <g class="face">
       <g transform="translate(256 321) scale(1.16) translate(0 -87)">
         <g transform="scale(-1 1)">
@@ -406,9 +622,13 @@
         <g transform="scale(1 1)">
           <path d="M3 25 Q12 20 21 25 Q9 23 3 25Z" fill="#ffdfa8"/>
         </g>
-        <g>
+        <g class="muzzle">
           <g class="tongue">
             <path d="M-12 58 Q-10 80 0 80 Q10 80 12 58 L0 53Z" fill="#ef7f74" stroke="#793d30" stroke-width="2.4"/>
+          </g>
+          <g class="yawn">
+            <path fill="#653222" d="M-18 58Q0 50 18 58Q20 93 0 93Q-20 93-18 58Z"/>
+            <path fill="#f4918a" d="M-13 81Q0 70 13 81Q2 100-13 81Z"/>
           </g>
           <path d="M0 42 V54" fill="none" stroke="#643024" stroke-width="3.3"/>
           <g transform="scale(-1 1)">
@@ -444,12 +664,26 @@
           <circle cx="-61" cy="10" r="44"/><circle cx="61" cy="10" r="44"/>
           <path d="M-17 8 Q0 -4 17 8 M-106 4 L-130 -5 M106 4 L130 -5" fill="none"/>
         </g>
+        <g class="snow-cap" stroke="#743333" stroke-width="4">
+          <path d="M-87-88Q-81-176 1-176Q88-171 87-79Z" fill="url(#scarlet)"/>
+          <path d="M-75-121Q-10-145 75-121" stroke="#ffe7c8" stroke-width="8" fill="none" stroke-dasharray="5 12"/>
+          <path d="M-93-100Q-15-123 91-96Q103-91 94-69C84-63 28-93-83-73Q-101-71-93-100Z" fill="#fff9eb"/>
+          <circle cx="4" cy="-178" r="16" fill="#fff9eb"/>
+        </g>
       </g>
+    </g>
     </g>
     <g class="reading" stroke="#295b54" stroke-width="6" stroke-linejoin="round">
       <path fill="#6ac8ae" d="M95 383 Q187 364 256 400 Q330 363 417 383 L401 465 Q330 453 256 481 Q182 453 111 465Z"/>
       <path fill="#fff8db" d="M107 374 Q190 353 256 391 Q321 353 405 374 L392 454 Q320 443 256 474 Q190 443 120 454Z"/>
       <path d="M256 391 V474 M169 398 L222 407 M292 407 L342 398 M178 420 L226 429 M288 429 L338 420" stroke-width="4" fill="none"/>
+      <path class="leaf" d="M256 391Q321 353 393 374L386 454Q320 443 256 474Z" fill="#fff4c9" stroke-width="2"/>
+    </g>
+    <g class="magnifier" fill="none" stroke="#2c4567">
+      <path d="M355 283L382 414" stroke-width="28"/>
+      <path d="M355 283L382 414" stroke="#557fb4" stroke-width="15"/>
+      <circle cx="325" cy="228" r="64" fill="#bde7ff" fill-opacity=".2" stroke-width="13"/>
+      <path d="M282 213Q291 188 314 184" stroke="#fff" stroke-width="8"/>
     </g>
     <g class="keyboard">
       <rect x="73" y="425" width="366" height="60" rx="20" fill="#585d86" stroke="#382c47" stroke-width="6"/>
@@ -491,6 +725,49 @@
           </g>
         </g>
       </g>
+      <g class="gesture-arm">
+        <g transform="translate(94 377)">
+          <g class="shoulder">
+            <g class="arm-fur">
+              <path d="M-30 7Q-43-54-27-146L30-146Q44-40 34 7Q-1 45-30 7Z" fill="url(#leg)" stroke="#713a25" stroke-width="5"/>
+              <path d="M34-33Q17-34 3-21Q21-23 35-12ZM34-70Q12-69 0-58Q20-58 36-49Z" fill="#da7126"/>
+              <path d="M-25-9Q-32-58-19-104" fill="none" stroke="#ffe2a9" stroke-width="6"/>
+            </g>
+            <g class="wrist">
+              <g class="palm">
+                <path d="M-51 8C-67-11-53-39-37-35Q-29-63-4-51Q15-67 31-39C56-40 68-13 52 8C58 69-59 76-51 8Z" fill="url(#fur)" stroke="#713a25" stroke-width="5"/>
+                <path d="M-46 10Q-32-14-6-14Q36-16 47 7C55 63-54 64-46 10Z" fill="url(#milk)"/>
+                <g fill="#f98c85" stroke="#c35b52" stroke-width="2">
+                  <ellipse cx="-38" cy="-13" rx="10" ry="14" transform="rotate(-23 -38 -13)"/>
+                  <ellipse cx="-14" cy="-30" rx="11" ry="15" transform="rotate(-11 -14 -30)"/>
+                  <ellipse cx="13" cy="-31" rx="11" ry="15" transform="rotate(11 13 -31)"/>
+                  <ellipse cx="38" cy="-13" rx="10" ry="14" transform="rotate(21 38 -13)"/>
+                  <path d="M-29 25Q-32 16-18 6Q-10-8 0-8Q12-7 19 8Q35 17 28 28C21 41 10 30-1 32Q-26 40-29 25Z"/>
+                </g>
+                <path d="M-6 1Q0-5 6 2M-18-34L-19-30M10-37L9-34" stroke="#ffd3bc" stroke-width="4" fill="none"/>
+                <g class="contact" fill="none" stroke="#fff4a2" stroke-width="7">
+                  <path d="M-40-59L-52-77M1-67V-90M40-60L52-79M64-33L77-39"/>
+                </g>
+              </g>
+            </g>
+          </g>
+        </g>
+      </g>
+    </g>
+    <g class="snore" fill="none" stroke="#fff" stroke-width="10">
+      <path d="M404 128l26-6-20 32 29-6"/>
+      <path d="M393 132l28-7-21 35 31-8"/>
+    </g>
+    <g class="butterfly">
+      <g class="wings" fill="url(#butter)" stroke="#843529" stroke-width="3">
+        <path d="M0 4C-46-62-52 0-26 5C-43 25-11 31 0 4Z"/>
+        <path d="M0 4C46-62 52 0 26 5C43 25 11 31 0 4Z"/>
+        <g fill="#fffce2" stroke="none">
+          <circle cx="26" cy="-11" r="6"/><circle cx="-26" cy="-11" r="6"/>
+          <circle cx="20" cy="13" r="4"/><circle cx="-20" cy="13" r="4"/>
+        </g>
+      </g>
+      <path d="M0 13V-13M0-10q0-12 9-12M0-10q0-12-9-12" fill="none" stroke="#5b3124" stroke-width="4"/>
     </g>
     <g class="heart">
       <g transform="translate(68 143) rotate(-15) scale(1.75 1.75)">
@@ -520,5 +797,15 @@
         <path d="M0 -14 Q1 -1 11 0 Q1 1 0 14 Q-1 1 -11 0 Q-1 -1 0 -14Z" fill="#ffd965" stroke="#ffd965" stroke-width="1.6"/>
       </g>
     </g>
+  </g>
+  <g class="stage grass" stroke-linecap="round">
+    <path d="M152 463q-12-21-12-45 10 15 20 45q8-27 28-34-17 22-23 37Z M321 464Q332 432 331 420Q343 437 336 455Q354 434 369 436Q342 455 337 467Z" fill="#9caf43"/>
+    <path d="M79 456q-5-22-20-41q22 10 29 31q3-28 16-43q-4 23-11 53Z M384 460q0-24-10-40q17 15 18 39q10-35 33-40q-19 17-27 40Z" fill="#657f3d"/>
+    <path d="M82 448q-12-51 2-72M391 459q6-22 28-33" stroke="#637936" stroke-width="5" fill="none"/>
+    <g fill="#fff9d9">
+      <path d="M84 372C56 360 80 338 86 363C96 336 115 363 93 369C118 385 88 402 86 378C69 399 50 372 84 372Z"/>
+      <path d="M419 425C401 428 406 408 420 419C419 397 441 416 427 423C447 429 425 447 422 430C412 446 404 432 419 425Z"/>
+    </g>
+    <circle cx="86" cy="372" r="8" fill="#ffbc39"/><circle cx="421" cy="425" r="6" fill="#ffbc39"/>
   </g>
 </svg>

@@ -19,6 +19,13 @@
 | 主题和布局 | `public/style.css` 按原有层叠顺序导入 `public/styles/` 中的文件 |
 | 文件预览和版本比较 | `documents.js`、`public/library.js`、`public/review.js` |
 
+## 工作台与比鲁
+
+- `public/client/desk.js` 负责「任务、项目、定时、记忆、概览」的页内切换。路径为 `/workspace?view=tasks`、`projects`、`routines`、`memory`。概览沿用 `/workspace`。
+- `backend/storage/tasks.js` 在终稿写事务内登记每轮的步骤名称、状态、产物引用和已读标志。历史正文按点击加载。通过 `GET /api/codex/runs?details=1` 获取运行摘要与未读，`GET /api/tasks` 分页，`POST /api/tasks/read` 按账号、会话、已看到的修订号确认。
+- 项目和日程使用 `backend/storage/projects.js`、`backend/storage/routines.js` 新增的表。定时器只在监听成功后启动，先事务领取再调用共享聊天管线。每个数据目录只启动一个进程。
+- 比鲁的动作来自 `public/bilu.svg`，由 `public/bilu.js` 根据交互、空闲计时和前后台任务切换。`public/client/theme.js` 管理场景，`weather.js` 与 `snowfall.js` 分别处理天气和雪花。
+
 ## 消息生命周期
 
 1. 浏览器提交一次 POST。服务端按 Web 账号和会话 ID 建立运行记录，并校验会话版本。保存问题和空回复后开启 SSE。

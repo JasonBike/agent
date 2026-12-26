@@ -87,7 +87,7 @@ function renderWorkspaceSummary(summary, notice = '') {
 }
 
 async function loadWorkspaceSummary() {
-  if (!session.currentUser || workspaceView.hidden) return;
+  if (!session.currentUser || workspaceView.hidden || workspaceView.dataset.tab !== 'usage' || workspaceView.classList.contains('files-only')) return;
   workspaceRequest?.abort();
   const request = new AbortController();
   workspaceRequest = request;

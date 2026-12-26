@@ -1,3 +1,4 @@
+import { handleProjects } from './projects.js';
 import { port, allowedOrigins } from './config.js';
 import { serveAsset } from './assets.js';
 import { handleAuth, authenticatedUser, isAdmin, getUsers } from './accounts.js';
@@ -17,6 +18,7 @@ function createRouter({
   manageConversation,
   serveSharedConversation,
   handleJoke,
+  handleRoutines,
   handleChat,
   steerTurn,
   reconnectHistoryTurn,
@@ -50,6 +52,22 @@ function createRouter({
         response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         response.end(JSON.stringify({ error: '请先登录' }));
         return;
+      }
+      if (/^\/api\/projects(?:\/|$)/.test(url.pathname))
+        return await handleProjects(request, response, user, url, historyStore, historyWriter);
+      if (/^\/api\/routines(?:\/|$)/.test(url.pathname))
+        return await handleRoutines(request, response, user, url);
+      if (request.method === 'GET' && url.pathname === '/api/tasks') {
+        const offset = Number(url.searchParams.get('offset'));
+        if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('无效的任务页码');
+        const page = historyStore.tasks.list(user.id, url.searchParams.get('filter'), offset);
+        return response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+          .end(JSON.stringify(page));
+      }
+      if (request.method === 'POST' && url.pathname === '/api/tasks/read') {
+        const { id, revision } = await readJson(request);
+        await historyWriter.enqueue(() => historyStore.tasks.read(user.id, id, revision));
+        return response.writeHead(204).end();
       }
       if (request.method === 'POST' && url.pathname === '/api/admin/limits') {
         if (!isAdmin(user)) return response.writeHead(403).end();
@@ -115,7 +133,7 @@ function createRouter({
             throw new Error('请选择要编辑的问题');
           const result = branchFrom(source, position, summary === true);
           if (rewrite) result.messages.pop();
-          historyStore.save([result]);
+          historyStore.save([result], { projectId: historyStore.desk.projectFor(user.id, id)?.id });
           return result;
         });
         return response
@@ -162,9 +180,10 @@ function createRouter({
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store',
         });
-        const runs = activeReplies(user.id);
+        const detailed = url.searchParams.get('details') === '1';
+        const runs = activeReplies(user.id, detailed);
         const watch = url.searchParams.getAll('watch').slice(0, 100);
-        if (!watch.length) response.end(JSON.stringify(runs));
+        if (!watch.length && !detailed) response.end(JSON.stringify(runs));
         else {
           const ended = watch
             .filter((id) => !runs.some((run) => run.id === id))
@@ -172,7 +191,11 @@ function createRouter({
               const row = historyStore.conversationSummary(user.id, id);
               return { id, status: row?.status, title: row?.title };
             });
-          response.end(JSON.stringify({ runs, ended }));
+          const snapshot = detailed ? {
+            unread: historyStore.tasks.unread(user.id),
+            latest: historyStore.tasks.latest(user.id),
+          } : {};
+          response.end(JSON.stringify({ runs, ended, ...snapshot }));
         }
         return;
       }

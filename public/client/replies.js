@@ -180,6 +180,7 @@ export function createReplies({
     const { record } = view;
     const conversation = session.activeConversation;
     session.activeReply = view;
+    notifications.scheduleReplyStatus();
     view.conversation = conversation;
     view.inputs = replyActions.turnInputs(conversation.messages, conversation.messages.indexOf(record));
     view.follow = actionButton('跟随修改', 'file-diff', () => followFiles(view, true));
@@ -284,11 +285,14 @@ export function createReplies({
       return;
     }
     const completed = !refreshHistory && record.status === 'completed' && view.savedRevision !== undefined;
-    if (completed && (!workspaceView.hidden || document.hidden))
+    if (completed && (!workspaceView.hidden || document.hidden || !$('#chat-scroll').clientHeight))
       notifications.notifyReply(conversation.id, conversation.title);
     else if (completed && !viewport.isFollowing())
       notifications.updateUnread(conversation.id, notifications.newReplyLabel);
+    else if (completed) notifications.readThrough(conversation.id, view.savedRevision);
     viewport.signalNewContent(completed);
+    void notifications.refreshReplyStatus();
+    if (!$('#desk-tasks').hidden) notifications.refreshTasks();
     if (!workspaceView.hidden) void loadWorkspaceSummary();
     if (refreshHistory) await openConversation(conversation.id, { focus: false });
     else if (view.savedRevision !== undefined) void history.loadHistoryPage();

@@ -11,6 +11,7 @@ export function createSnowfall(canvas) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return () => {};
   const flakes = [];
+  let holiday = false;
   const random = Math.random;
   let width, height, scale, left, top, frame, previous, seconds = 0;
   let pointerX = -500, pointerY = -500, gust = 0;
@@ -65,7 +66,7 @@ export function createSnowfall(canvas) {
     gust *= Math.exp(-dt * 3);
     ctx.clearRect(0, 0, width, height);
     ctx.globalCompositeOperation = 'lighter';
-    for (const [px, py, size] of lights) {
+    for (const [px, py, size] of holiday ? lights : []) {
       const x = left + px * scale;
       const y = top + py * scale;
       if (x < -40 || x > width + 40) continue;
@@ -111,7 +112,8 @@ export function createSnowfall(canvas) {
     }
   }
 
-  return function setActive(active) {
+  return function setActive(active, festive = true) {
+    holiday = festive;
     if (Boolean(frame) === active) return;
     if (active) {
       canvas.hidden = false;

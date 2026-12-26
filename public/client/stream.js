@@ -5,6 +5,7 @@ import { followFiles } from '../review.js';
 import { updateMeter } from '../tools.js';
 import { activityStep } from '../activity.js';
 import { renderMarkdown } from './markdown.js';
+import { draftProjectId, projectStarted } from './projects.js';
 
 export function createStream({ progress, messageView, viewport, history, approvalView, playback, controls }) {
   async function runCodex(view, prompt, attachments, quote) {
@@ -18,6 +19,7 @@ export function createStream({ progress, messageView, viewport, history, approva
         action: view.record.action,
         sessionId: view.conversation.threadId,
         conversationId: view.conversation.id,
+        projectId: draftProjectId(view.conversation),
         revision: view.conversation.revision || 0,
         model: $('#model-select').value,
         effort: $('#effort-select').value || undefined,
@@ -92,6 +94,7 @@ export function createStream({ progress, messageView, viewport, history, approva
       }
       if (payload.type === 'session') {
         view.conversation.threadId = payload.sessionId;
+        projectStarted(view.conversation);
         continue;
       }
       if (payload.type === 'approval') {

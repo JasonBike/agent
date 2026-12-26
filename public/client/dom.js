@@ -76,18 +76,21 @@ export function syncPage() {
   const page = sidebar.classList.contains('open') ? 'history'
     : !workspaceView.hidden ? (workspaceView.classList.contains('files-only') ? 'files' : 'workspace')
     : $('#welcome').classList.contains('hidden') ? 'chat' : 'home';
-  if (app.dataset.page === page) return;
-  app.dataset.page = page;
+  const tasks = page === 'workspace' && workspaceView.dataset.tab === 'tasks';
+  const changed = app.dataset.page !== page;
+  if (changed) app.dataset.page = page;
   // Both full-window views share their title row with the global navigation.
   const header = $('.sea-header');
-  if (page === 'chat') $('.topbar').append(header);
-  else if (page === 'workspace') $('.space-hero').append(header);
-  else if (header.parentElement !== app) app.prepend(header);
-  const selected = { home: 'home', history: 'talk', chat: 'talk', files: 'files', workspace: 'profile' }[page];
-  for (const id of ['home', 'talk', 'files', 'profile']) {
+  const host = page === 'chat' ? $('.topbar') : page === 'workspace' ? $('.space-hero') : app;
+  if (header.parentElement !== host) {
+    if (host === app) host.prepend(header);
+    else host.append(header);
+  }
+  const selected = { home: 'home', history: 'talk', chat: 'talk', files: 'files', workspace: tasks ? 'tasks' : 'profile' }[page];
+  for (const id of ['home', 'talk', 'tasks', 'files', 'profile']) {
     const button = $('#sea-' + id);
     if (id === selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
-  app.dispatchEvent(new Event('pagechange'));
+  if (changed) app.dispatchEvent(new Event('pagechange'));
 }

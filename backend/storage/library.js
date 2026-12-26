@@ -32,7 +32,7 @@ export function createLibrary(db, transaction) {
       ELSE 'other' END=?)
     ORDER BY created DESC,id DESC LIMIT ? OFFSET ?`);
   function indexFile(owner, file, origin, created) {
-    rememberFile.run(owner, file.id, file.name, file.extension, file.mime || '', file.size || 0, origin, created);
+    return rememberFile.run(owner, file.id, file.name, file.extension, file.mime || '', file.size || 0, origin, created).changes > 0;
   }
 
   return {

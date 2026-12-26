@@ -9,6 +9,7 @@ import { clearWorkspace } from './workspace.js';
 import { clearQuestionDrafts } from '../questions.js';
 
 export function installAuth({
+  desk,
   home,
   composer,
   sidebar,
@@ -65,9 +66,11 @@ export function installAuth({
     $('#app').classList.remove('auth-locked');
     sidebar.updateSidebar();
     navigation.showWorkspacePage(location.pathname === '/workspace', {
+      tab: new URLSearchParams(location.search).get('view'),
       updateHistory: false, files: new URLSearchParams(location.search).get('view') === 'files',
     });
     home.start();
+    desk.sync();
     quota.startUsagePolling();
     void notifications.refreshReplyStatus();
     if (!session.activeConversationId) composer.restoreDraft();
@@ -132,6 +135,7 @@ export function installAuth({
     replies.detachReply();
 
     home.clear();
+    desk.clear();
     clearPreviewCopies();
     notifications.clearNotifications();
     quota.stopUsagePolling();

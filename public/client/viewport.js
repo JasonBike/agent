@@ -72,7 +72,7 @@ export function createViewport({ notifications }) {
   function jumpToAnswer(fromPrompt = false) {
     const row = locate(messages, session.activeConversation.messages.length - 1);
     newContent.hidden = true;
-    notifications.updateUnread(session.activeConversationId);
+    notifications.readThrough(session.activeConversationId, session.activeConversation.revision);
     // Land at the beginning of a long answer unless the reader is already in it.
     if (!row || (fromPrompt && questionTop(row) <= scroll.scrollTop)) {
       jumpToLatest();
@@ -95,7 +95,7 @@ export function createViewport({ notifications }) {
       if (!contentBelowViewport()) {
         followingLatest = true;
         newContent.hidden = true;
-        if (workspaceView.hidden && !document.hidden) notifications.updateUnread(session.activeConversationId);
+        if (workspaceView.hidden && !document.hidden) notifications.readThrough(session.activeConversationId, session.activeConversation?.revision);
       } else if (scroll.scrollTop < lastScrollTop) {
         followingLatest = false;
       }

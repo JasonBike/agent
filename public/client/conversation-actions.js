@@ -2,6 +2,7 @@ import { session, pendingStarts, userStorageKey } from './state.js';
 import { showActionMenu, showHistoryAction } from './menus.js';
 import { copyText, $ } from './dom.js';
 import { pendingHistory } from './save-queue.js';
+import { chooseProject } from './projects.js';
 
 export function createConversationActions({
   controls,
@@ -25,6 +26,7 @@ export function createConversationActions({
           () => manageHistory(conversation, { pinned: !conversation.pinned }),
         ],
         ['重命名', 'pencil', () => confirmHistoryAction(conversation, 'rename', trigger), locked],
+        ['所属项目', 'folder-open', () => chooseProject('chat', conversation.id, trigger), waitForReply],
       ],
       [
         [

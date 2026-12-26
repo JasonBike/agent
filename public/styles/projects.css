@@ -1,0 +1,192 @@
+/* Project navigation shares the workspace. Narrow previews use the same
+   horizontal project switcher as phones, regardless of window width. */
+#desk-projects {
+  display: grid;
+  grid-template-columns: clamp(190px, 22cqw, 282px) minmax(0, 1fr);
+  align-items: start;
+  gap: 22px;
+  color: var(--ink);
+}
+.project-menu, .project-detail { min-width: 0; }
+.project-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: min(62dvh, 680px);
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 4px;
+}
+.project-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex: none;
+  border-radius: 10px;
+  padding: 8px 11px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--secondary);
+  white-space: nowrap;
+}
+.project-btn i { font-size: 16px; }
+.project-btn:hover:not(.primary), .project-link:hover { color: var(--accent-ink); background: var(--tint); }
+.project-btn.primary { color: white; }
+.project-menu > .project-btn {
+  margin: 0 0 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-weight: 600;
+  min-height: 42px;
+}
+.project-link, .project-target {
+  min-width: 0;
+  display: grid;
+  align-items: center;
+  text-align: left;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 11px;
+  row-gap: 3px;
+}
+.project-link { border-radius: 13px; padding: 11px 12px; }
+.project-link > i, .project-target > i {
+  grid-row: span 2;
+  font-size: 18px;
+  color: var(--accent);
+}
+.project-target > i {
+  font-size: 17px;
+  height: 36px;
+  width: 36px;
+  background: var(--tint);
+  border-radius: 11px;
+}
+.project-link strong, .project-target strong { font-size: 14px; font-weight: 570; }
+.project-link small, .project-target small { font-size: 12px; color: var(--muted); }
+:is(.project-link,.project-target) :is(strong,small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-link[aria-current], .project-tabs [aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.project-link[aria-current] i { color: var(--accent-ink); }
+.project-detail {
+  background: var(--surface);
+  padding: clamp(16px, 2.2cqw, 30px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: 0 4px 14px var(--shadow-tint);
+}
+#desk-projects h2 { font-size: 20px; line-height: 1.4; font-weight: 650; overflow-wrap: anywhere; }
+.project-title, .project-tabs, .project-item, .project-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-title h2 { flex: 1; min-width: 0; }
+.project-instructions { margin-top: 8px; font-size: 13px; color: var(--secondary); }
+.project-instructions summary { width: fit-content; color: var(--accent-ink); }
+.project-instructions summary::after { display: inline-block; content: "›"; margin-left: 6px; font-size: 16px; }
+.project-instructions[open] summary::after { transform: rotate(90deg); }
+.project-instructions p { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
+.project-tabs { margin: 22px 0 4px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.project-tabs > :last-child { margin-left: auto; color: var(--accent-ink); }
+.project-item { min-height: 64px; padding: 7px 0; }
+.project-item + .project-item { border-top: 1px solid var(--line); }
+.project-item .tool-button { text-decoration: none; font-size: 16px; }
+.project-target { flex: 1; padding: 4px; }
+.project-target:hover strong { color: var(--accent-ink); }
+.project-editor {
+  display: grid;
+  gap: 17px;
+  min-width: 0;
+}
+.project-editor p, .project-hint {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.project-editor p.error { color: var(--danger); }
+.project-editor p:empty, .project-hint:empty { display: none; }
+.project-hint { padding: 12px 2px; }
+.project-editor label { display: grid; gap: 8px; font-size: 14px; }
+.project-search, .project-editor :is(input,textarea) {
+  background: var(--base);
+  padding: 10px 12px;
+  border-radius: 11px;
+  color: var(--ink);
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  line-height: 1.6;
+  font-size: 14px;
+}
+.project-search { margin-top: 12px; }
+.project-editor textarea { resize: vertical; min-height: 95px; }
+.project-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.project-actions > :first-child:not(.primary) { margin-right: auto; }
+.project-btn.danger { color: var(--danger); }
+.project-btn.danger:hover:not(.primary) { background: var(--danger-bg); color: var(--danger); }
+#project-strip {
+  display: flex;
+  align-items: center;
+  width: min(100%,var(--reading-width));
+  margin: 0 auto 6px;
+  padding-inline: 4px;
+  color: var(--muted);
+}
+#project-strip:empty, [data-page="home"] #project-strip { display: none; }
+#project-strip .project-btn { padding: 6px 8px; color: inherit; font-size: 12px; }
+#project-strip.assigned { color: var(--accent-ink); }
+#project-strip select {
+  background: var(--base);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 5px 7px;
+  font-size: 12px;
+  max-width: min(260px,60%);
+  text-overflow: ellipsis;
+}
+#project-strip.assigned select { background: var(--tint); }
+#conversation-menu:has(.icon-folder-plus) { max-height: min(320px, 45dvh); }
+#conversation-menu:has(.icon-folder-plus) button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+@container (max-width: 760px) {
+  #desk-projects { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .project-menu { flex-direction: row; gap: 9px; }
+  .project-menu > * { flex: none; max-width: 190px; }
+  .project-menu > .project-btn { margin-bottom: 0; }
+  .project-link { padding: 8px 10px; }
+  .project-editor :is(input,textarea), .project-search { font-size: 16px; }
+}
+@container (max-width: 490px) {
+  .project-detail { padding: 14px; }
+  .project-btn { padding: 8px; gap: 4px; }
+  #desk-projects h2 { font-size: 17px; }
+  .project-title { flex-wrap: wrap; }
+  .project-title h2 { flex-basis: 100%; }
+  .project-tabs { margin-top: 14px; gap: 2px; flex-wrap: wrap; }
+  .project-item { gap: 2px; }
+  .project-target { column-gap: 8px; }
+  .project-target > i { width: 27px; height: 30px; font-size: 15px; }
+  .file-row .tool-button { width: 30px; height: 34px; }
+}
+@container (max-width: 360px) {
+  .project-tabs button:not(:last-child) i, .project-item .project-btn i { display: none; }
+}

@@ -1,3 +1,4 @@
+import { createDesk } from './client/desk.js';
 import { installTheme } from './client/theme.js';
 import { createQuota } from './client/quota.js';
 import { createNotifications } from './client/notifications.js';
@@ -31,6 +32,8 @@ const commands = {
   openConversationMenu: (...args) => conversationActions.openConversationMenu(...args),
   reset: (...args) => navigation.reset(...args),
   updateNotes: () => home.update(),
+  updateTasks: (finished) => desk.update(finished),
+  openDesk: (tab) => navigation.showWorkspacePage(true, { tab, focus: true }),
   loadArchivePage: (...args) => archive.loadArchivePage(...args),
   startBranch: (...args) => replyActions.startBranch(...args),
   rewriteQuestion: (...args) => replyActions.rewriteQuestion(...args),
@@ -39,6 +42,7 @@ const commands = {
 installTheme();
 const quota = createQuota({ commands });
 const notifications = createNotifications({ commands });
+const desk = createDesk(commands, notifications);
 const viewport = createViewport({ notifications });
 const controls = createControls({ notifications });
 const composer = createComposer({ commands, controls });
@@ -69,6 +73,7 @@ const replies = createReplies({
   commands,
 });
 const navigation = createNavigation({
+  desk,
   composer,
   sidebar,
   viewport,
@@ -80,6 +85,7 @@ const navigation = createNavigation({
   replies,
 });
 installAuth({
+  desk,
   home,
   composer,
   sidebar,
