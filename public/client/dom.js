@@ -69,9 +69,32 @@ export {
   actionButton,
 };
 
+export function setChatTitle(title = '新对话') {
+  $('#chat-title').textContent = title;
+  syncTabTitle();
+}
+
+function syncTabTitle() {
+  let title = '';
+  if (!workspaceView.hidden) {
+    title = workspaceView.classList.contains('desk-active')
+      ? $('#desk-nav [aria-current="page"]').textContent.trim()
+      : $('#space-heading').textContent;
+  } else if ($('#welcome').classList.contains('hidden')) {
+    title = $('#chat-title').textContent.trim();
+  }
+  const next = title ? title + ' · 比鲁' : '比鲁';
+  if (document.title !== next) document.title = next;
+}
+
+export function messagePosition(row) {
+  return [...messages.querySelectorAll('.message')].indexOf(row);
+}
+
 // Keep the landscape, navigation and work area in sync even when a reply
 // or a restored thread replaces the welcome screen outside the router.
 export function syncPage() {
+  syncTabTitle();
   const app = $('#app');
   const page = sidebar.classList.contains('open') ? 'history'
     : !workspaceView.hidden ? (workspaceView.classList.contains('files-only') ? 'files' : 'workspace')

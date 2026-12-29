@@ -1,3 +1,4 @@
+import { createTitles } from './titles.js';
 import { readTokenUsage } from './usage.js';
 import { turnChanges } from '../documents.js';
 import { collectFiles } from '../workbench.js';
@@ -72,8 +73,10 @@ function createTurns({
   historyStore,
   historyWriter,
   rpc,
-  sendToThread,
+  limitError,
+  transientChats,
 }) {
+  const titles = createTitles({ rpc, historyTurns, historyWriter, historyStore, limitError, transientChats });
   function finishHistoryTurn(run, status, error) {
     if (!run) return Promise.resolve();
     if (run.saved) return run.saved;
@@ -122,18 +125,18 @@ function createTurns({
       run.conversation.revision++;
       await historyWriter.saveFinal(run.conversation);
       run.ready = true;
+      // Only the creating turn can schedule a title. Reconnects and duplicate
+      // completion events share this same save promise.
+      if (run.titleModel && status === 'completed') titles.start(run);
     })();
     return run.saved;
   }
 
-  async function endThreadStream(threadId, status, error, readTitle = false) {
+  async function endThreadStream(threadId, status, error) {
     const run = sessions.get(threadId)?.historyTurn;
     const responses = run?.clients || streams.get(threadId) || [];
     try {
       await finishHistoryTurn(run, status, error);
-      // Persist the complete answer before the optional thread-title read can
-      // wait on the app-server. A title timeout must never delay reply storage.
-      if (readTitle) await publishThreadName(threadId, run);
       for (const response of responses) {
         if (!response.destroyed && !response.writableEnded) {
           response.end(`data: ${JSON.stringify(run ? completion(run) : { type: 'done' })}\n\n`);
@@ -148,21 +151,6 @@ function createTurns({
       }
     } finally {
       run?.resolveFinished();
-    }
-  }
-
-  async function publishThreadName(threadId, run) {
-    if (run?.conversation.customTitle) return;
-    try {
-      const result = await rpc('thread/read', { threadId, includeTurns: false }, 3000);
-      const name = result?.thread?.name;
-      if (typeof name === 'string' && name.trim()) {
-        if (run) run.conversation.title = name.trim().slice(0, 120);
-        if (sessions.get(threadId)?.historyTurn === run)
-          sendToThread(threadId, { type: 'thread-name', threadId, name: name.trim() });
-      }
-    } catch (error) {
-      console.error('Could not read Codex thread name:', error.message);
     }
   }
 
@@ -204,7 +192,8 @@ function createTurns({
       throw new Error('这条对话已更新，请刷新页面后再发送');
     }
     const now = Date.now();
-    if (!conversation) {
+    const isNew = !conversation;
+    if (isNew) {
       conversation = {
         id,
         ownerId: user.id,
@@ -234,6 +223,7 @@ function createTurns({
     });
     const run = {
       key,
+      isNew,
       conversation,
       reply: assistant,
       hadThread: Boolean(threadId),
@@ -248,6 +238,6 @@ function createTurns({
     return run;
   }
 
-  return { finishHistoryTurn, endThreadStream, saveReplyDetails, beginHistoryTurn };
+  return { titleGenerator: titles.titleGenerator, titleUpdates: titles.titleUpdates, finishHistoryTurn, endThreadStream, saveReplyDetails, beginHistoryTurn };
 }
 export { createTurns, completion };

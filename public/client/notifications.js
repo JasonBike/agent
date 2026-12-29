@@ -1,14 +1,15 @@
 import { session, pendingStarts, userStorageKey } from './state.js';
-import { $ } from './dom.js';
+import { setChatTitle, $ } from './dom.js';
 import { notifyCat } from '../tools.js';
 import { setBackgroundPose } from '../bilu.js';
 
-export function createNotifications({ commands: { openConversation, updateNotes, updateTasks } }) {
+export function createNotifications({ commands: { openConversation, updateNotes, updateTasks, renderHistory } }) {
   const unread = new Map();
   const live = new Map();
   const revisions = new Map();
   const newReplyLabel = '有新消息';
   const acknowledged = new Map();
+  let pendingTitles = false;
   let statusTimer, statusRequest, hiddenReply, lastFinished, initialized = false;
   const alerts = $('#task-alerts');
   const taskNotice = (...args) => {
@@ -113,7 +114,7 @@ export function createNotifications({ commands: { openConversation, updateNotes,
   function scheduleReplyStatus() {
     clearTimeout(statusTimer);
     if (!session.currentUser) return;
-    const busy = session.backgroundReplies.size || session.activeReply || !$('#desk-tasks').hidden;
+    const busy = pendingTitles || session.backgroundReplies.size || session.activeReply || !$('#desk-tasks').hidden;
     statusTimer = setTimeout(refreshReplyStatus, busy ? 2500 : 15000);
   }
 
@@ -128,6 +129,21 @@ export function createNotifications({ commands: { openConversation, updateNotes,
       if (!response.ok) return;
       const data = await response.json();
       if (request.signal.aborted) return;
+      pendingTitles = data.pendingTitles;
+      let renamed = false;
+      for (const { id, title } of data.titles || []) {
+        const active = session.activeConversation;
+        if (active?.id === id && !active.customTitle && active.title !== title) {
+          active.title = title;
+          setChatTitle(title);
+        }
+        const entry = session.conversations.find(item => item.id === id);
+        if (entry && !entry.customTitle && entry.title !== title) {
+          entry.title = title;
+          renamed = true;
+        }
+      }
+      if (renamed) renderHistory();
       const runs = data.runs || data;
       const next = new Map();
       live.clear();
@@ -180,7 +196,7 @@ export function createNotifications({ commands: { openConversation, updateNotes,
       }
       initialized = true;
       repaint();
-      updateTasks(finished);
+      updateTasks(finished || renamed);
       const background = [...live.values()].filter(row => row.id !== activeId);
       const pose = background.some(row => row.waiting) ? 'waiting'
         : background.some(row => row.writing) ? 'typing'
@@ -214,6 +230,7 @@ export function createNotifications({ commands: { openConversation, updateNotes,
     revisions.clear();
     acknowledged.clear();
     lastFinished = null;
+    pendingTitles = false;
     initialized = false;
     hiddenReply = null;
     clearTimeout(statusTimer);

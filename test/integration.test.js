@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
+import { readFile } from 'node:fs/promises';
 import { startFixture } from '../scripts/fixture.mjs';
 
 test(
@@ -75,9 +76,57 @@ test(
       (await json('/api/conversations/slow')).conversation.messages.map((m) => m.text),
       ['slow message', 'supplement', '']
     );
+    const stopped = (await json('/api/conversations/slow')).conversation;
+    assert.equal(stopped.title, 'slow message');
+    const retry = await request('/api/codex', {
+      conversationId: 'slow', prompt: 'next', revision: stopped.revision, sessionId: stopped.threadId,
+    });
+    assert.match(await retry.text(), /已收到 next/);
+    assert.equal((await json('/api/conversations/slow')).conversation.title, 'slow message');
+    assert.ok(!(await json('/api/codex/runs?details=1')).titles.some(item => item.id === 'slow'));
     await json(url + '/settings', { archived: true }, 'PATCH');
     assert.equal((await json('/api/conversations?archived=1')).conversations[0].id, 'first');
     await json(url + '/settings', { archived: false }, 'PATCH');
     assert.equal((await json('/api/workspace')).conversations, 3);
   }
 );
+
+test('first answer updates the private title and search without overriding manual names', async t => {
+  const app = await startFixture();
+  t.after(app.close);
+  const { request } = await app.register('titles');
+  const { request: other } = await app.register('observer');
+  const ask = async id => {
+    const response = await request('/api/codex', { conversationId: id, prompt: 'hello', revision: 0 });
+    assert.match(await response.text(), /已收到 hello/);
+  };
+  await ask('auto');
+  await ask('manual');
+  assert.ok((await request('/api/conversations/manual/settings', { title: '保留手写标题' }, 'PATCH')).ok);
+  const poll = '/api/codex/runs?details=1';
+  for (let i = 0; i < 100 && (await (await request(poll)).json()).pendingTitles; i++) await delay(30);
+  assert.deepEqual((await (await other(poll)).json()).titles, []);
+  const get = async id => (await (await request('/api/conversations/' + id)).json()).conversation;
+  const workspace = await (await request('/api/workspace')).json();
+  assert.equal(workspace.usage.totalTokens, 4 * 250);
+  assert.equal(workspace.prompts, 2);
+  const chat = await get('auto');
+  assert.equal(chat.title, '首次问候与回应');
+  assert.equal(chat.customTitle, 0);
+  assert.equal(chat.messages.length, 2);
+  assert.equal((await get('manual')).title, '保留手写标题');
+  const search = await (await request('/api/conversations?q=首次问候')).json();
+  assert.deepEqual(search.conversations.map(c => c.id), ['auto']);
+  const next = await request('/api/codex', {
+    conversationId: chat.id, prompt: 'next', revision: chat.revision, sessionId: chat.threadId,
+  });
+  assert.match(await next.text(), /已收到 next/);
+  assert.equal((await (await request(poll)).json()).pendingTitles, false);
+  assert.equal((await get('auto')).title, chat.title);
+  const named = await request('/api/codex', { conversationId: 'native', prompt: 'named', revision: 0 });
+  assert.match(await named.text(), /已收到 named/);
+  assert.equal((await get('native')).title, '模型建议的标题');
+  // Only the two initial unnamed turns need model calls. History reads,
+  // follow-ups and a first turn with a native title do not.
+  assert.equal(await readFile(app.dir + '/title-calls.log', 'utf8'), 'title\ntitle\n');
+});

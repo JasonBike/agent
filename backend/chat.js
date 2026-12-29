@@ -132,7 +132,10 @@ function createChat({
         : selectedModel.defaultReasoningEffort;
       if (requestedEffort && !selectedEffort) throw new Error('所选思考程度不受当前模型支持，请重新选择');
 
-      if (run) run.reply.model = selectedModel.model || selectedModel.id;
+      if (run) {
+        run.reply.model = selectedModel.model || selectedModel.id;
+        if (run.isNew && !scheduleName && !action) run.titleModel = selectedModel;
+      }
       if (cwd !== root) await mkdir(cwd, { recursive: true, mode: 0o700 });
       if (sessionId) {
         session = sessions.get(sessionId);

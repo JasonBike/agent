@@ -1,4 +1,5 @@
-import { makeIcon, $, copyText, input, messages, workspaceView, actionButton, formatCount } from './dom.js';
+import { messageLinkButton } from './message-view.js';
+import { makeIcon, $, copyText, input, messagePosition, workspaceView, actionButton, formatCount } from './dom.js';
 import { session, navigationBlocked, drafts } from './state.js';
 import { showHistoryAction, showActionMenu } from './menus.js';
 import { shareReply } from './share-reply.js';
@@ -49,6 +50,7 @@ export function createReplyActions({
         footer.append(replyButton('分享', 'share', () => shareReply(session.activeConversationId, position)));
       }
     }
+    footer.append(messageLinkButton(row));
     const more = replyButton('更多', 'ellipsis', () => {
       const actions = [];
       if (hasText)
@@ -75,10 +77,6 @@ export function createReplyActions({
     more.setAttribute('aria-expanded', 'false');
     more.setAttribute('aria-controls', 'conversation-menu');
     footer.append(more);
-  }
-
-  function messagePosition(row) {
-    return [...messages.querySelectorAll('.message')].indexOf(row);
   }
 
   async function startBranch(row, summary = false) {

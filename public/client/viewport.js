@@ -1,10 +1,15 @@
+import { navigate, chatPath } from './routes.js';
 import { createQuestionIndex } from '../question-index.js';
-import { scroll, newContent, messages, $, workspaceView } from './dom.js';
+import { scroll, newContent, messages, messagePosition, $, workspaceView } from './dom.js';
 import { locate } from '../tools.js';
 import { session, userStorageKey } from './state.js';
 
 export function createViewport({ notifications }) {
-  const questions = createQuestionIndex(scroll, jumpToQuestion);
+  const questions = createQuestionIndex(scroll, row => {
+    const position = messagePosition(row);
+    if (session.activeConversationId && position >= 0) navigate(chatPath(session.activeConversationId, position));
+    jumpToQuestion(row);
+  });
   let followingLatest = true;
   let lastScrollTop = 0;
   let sendAnimation;

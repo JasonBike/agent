@@ -67,6 +67,11 @@ export const schema = `
     conversation INTEGER REFERENCES conversations(row_id) ON DELETE CASCADE,
     position INTEGER, excerpt TEXT, saved INTEGER, PRIMARY KEY(conversation, position)
   );
+  CREATE TABLE IF NOT EXISTS title_usage (
+    owner TEXT NOT NULL, minute INTEGER NOT NULL, model TEXT NOT NULL, total INTEGER NOT NULL,
+    input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS title_owner_time ON title_usage(owner, minute);
   CREATE TABLE IF NOT EXISTS joke_calls (
     id INTEGER PRIMARY KEY, owner TEXT NOT NULL, model TEXT NOT NULL,
     started INTEGER NOT NULL, duration INTEGER, status TEXT NOT NULL,
@@ -93,5 +98,7 @@ export const schema = `
     SELECT owner, minute, total, input, cached, output, reasoning, turns FROM token_minutes
     UNION ALL
     SELECT owner, started / 60000, total, input, cached, output, reasoning, 1
-      FROM joke_calls WHERE total IS NOT NULL;
+      FROM joke_calls WHERE total IS NOT NULL
+    UNION ALL
+    SELECT owner, minute, total, input, cached, output, reasoning, 1 FROM title_usage;
 `;

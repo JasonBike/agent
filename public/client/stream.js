@@ -7,7 +7,7 @@ import { activityStep } from '../activity.js';
 import { renderMarkdown } from './markdown.js';
 import { draftProjectId, projectStarted } from './projects.js';
 
-export function createStream({ progress, messageView, viewport, history, approvalView, playback, controls }) {
+export function createStream({ progress, messageView, viewport, approvalView, playback, controls }) {
   async function runCodex(view, prompt, attachments, quote) {
     progress.setActivity(view, '正在准备');
     return fetch('/api/codex', {
@@ -79,16 +79,6 @@ export function createStream({ progress, messageView, viewport, history, approva
           if (viewport.isFollowing() || pendingSteers.has(view.conversation.id))
             viewport.showSentQuestion(question);
           else viewport.signalNewContent();
-        }
-        continue;
-      }
-      if (payload.type === 'thread-name') {
-        if (!view.conversation.customTitle && view.conversation.threadId === payload.threadId && payload.name) {
-          view.conversation.title = payload.name.slice(0, 120);
-          $('#chat-title').textContent = view.conversation.title;
-          const entry = session.conversations.find((item) => item.id === view.conversation.id);
-          if (entry) entry.title = view.conversation.title;
-          history.renderHistory();
         }
         continue;
       }

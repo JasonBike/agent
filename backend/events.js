@@ -8,6 +8,7 @@ function createEventHandler({
   historyTurns,
   writeRpc,
   jokeGenerator,
+  titleGenerator,
   sendToThread,
   recordReplyText,
   recordTurnUsage,
@@ -18,8 +19,8 @@ function createEventHandler({
 }) {
   function handleAppServerMessage(message) {
     if (message.id !== undefined && typeof message.method === 'string') {
-      if (jokeGenerator.owns(message.params?.threadId)) {
-        writeRpc({ id: message.id, error: { code: -32601, message: 'Tools unavailable for jokes' } });
+      if (jokeGenerator.owns(message.params?.threadId) || titleGenerator.owns(message.params?.threadId)) {
+        writeRpc({ id: message.id, error: { code: -32601, message: 'Tools unavailable for background generation' } });
         return;
       }
       if (approvalMethods.has(message.method)) approvalRequest(message);
@@ -29,6 +30,7 @@ function createEventHandler({
     if (typeof message.method !== 'string') return;
     const threadId = message.params?.threadId || message.params?.thread?.id;
     if (!threadId) return;
+    if (titleGenerator.handle(threadId, message.method, message.params)) return;
     if (jokeGenerator.handle(threadId, message.method, message.params)) return;
     if (message.method === 'serverRequest/resolved') {
       const request = [...pendingApprovals.values()].find(
@@ -81,7 +83,7 @@ function createEventHandler({
       });
       const run = session?.historyTurn;
       if (run) run.outcome = { status: turn.status, error: turn.error };
-      void endThreadStream(threadId, turn.status, turn.error, true);
+      void endThreadStream(threadId, turn.status, turn.error);
       return;
     }
     if (message.method === 'turn/failed') {
@@ -101,10 +103,9 @@ function createEventHandler({
     }
     if (message.method === 'thread/name/updated' && typeof message.params?.threadName === 'string') {
       const run = sessions.get(threadId)?.historyTurn;
-      if (run?.conversation.customTitle) return;
-      if (run && message.params.threadName.trim())
-        run.conversation.title = message.params.threadName.trim().slice(0, 120);
-      sendToThread(threadId, { type: 'thread-name', threadId, name: message.params.threadName });
+      // Hold provider suggestions until the first reply has actually succeeded.
+      if (run?.titleModel && !run.saved) run.suggestedTitle = message.params.threadName.trim();
+      else if (!run) sendToThread(threadId, { type: 'thread-name', threadId, name: message.params.threadName });
       return;
     }
     if (message.method === 'item/agentMessage/delta' && typeof message.params?.delta === 'string') {
@@ -167,6 +168,7 @@ function createEventHandler({
   function onDisconnect(error) {
     reset();
     jokeGenerator.disconnect();
+    titleGenerator.disconnect();
     pendingApprovals.clear();
 
     for (const run of historyTurns.values()) {

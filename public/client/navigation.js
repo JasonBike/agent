@@ -1,5 +1,6 @@
+import { navigate, chatPath, workspacePath } from './routes.js';
 import { navigationBlocked, session, pendingStarts } from './state.js';
-import { workspaceView, messages, syncPage, $, archiveDirectory, compactLayout, input } from './dom.js';
+import { setChatTitle, workspaceView, messages, syncPage, $, archiveDirectory, compactLayout, input } from './dom.js';
 import { locate, notifyCat } from '../tools.js';
 import { rememberSelection, showHistoryMessage } from './save-queue.js';
 import { closeModelPicker, syncWorkspacePreferences } from './models.js';
@@ -19,10 +20,23 @@ export function createNavigation({
   notifications,
   replies,
 }) {
-  async function openConversation(id, { focus = true, position, query, latest = false, readRevision } = {}) {
+  let loading;
+  function cancelLoading() {
+    if (!loading) return;
+    loading.abort();
+    loading = null;
+    session.historyLoading = false;
+    controls.updateControls();
+  }
+
+  async function openConversation(id, { focus = true, position, query, latest = false, readRevision, replace = !focus } = {}) {
     if (navigationBlocked() || !session.currentUser) return;
+    function enterChat() {
+      if (!workspaceView.hidden) showWorkspacePage(false, { updateHistory: false });
+      navigate(chatPath(id, position), replace);
+    }
     if (session.activeReply && session.activeConversationId === id) {
-      if (!workspaceView.hidden) showWorkspacePage(false);
+      enterChat();
       sidebar.closeMobileSidebar();
       const row = locate(messages, position, query);
       if (row) viewport.jumpToQuestion(row);
@@ -30,30 +44,43 @@ export function createNavigation({
       if (row && readRevision) notifications.readThrough(id, readRevision);
       return;
     }
+    const request = new AbortController();
+    loading = request;
     session.historyLoading = true;
     controls.updateControls();
     let result;
     try {
       // A rapid switch back can precede the initial POST reaching the server.
       await pendingStarts.get(id);
-      const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`, { cache: 'no-store' });
+      if (request.signal.aborted) return;
+      const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`, { cache: 'no-store', signal: request.signal });
+      if (request.signal.aborted) return;
       if (response.status === 404 && !focus && id === session.activeConversationId) {
         session.activeConversation = null;
         session.activeConversationId = null;
         rememberSelection();
+        navigate(chatPath(null), true);
+        showHistoryMessage('会话不存在或无权访问。');
         transcript.renderTranscript(null);
-        $('#chat-title').textContent = '新对话';
+        setChatTitle();
         history.renderHistory();
         return;
       }
       if (!response.ok) throw new Error('暂时无法打开这条对话，请重试。');
       result = await response.json();
+      if (request.signal.aborted) return;
     } catch (error) {
+      if (request.signal.aborted) return;
+      if (replace && !session.activeConversation && id === session.activeConversationId) session.activeConversationId = null;
+      if (replace) navigate(chatPath(session.activeConversationId), true);
       showHistoryMessage(error.message);
       return;
     } finally {
-      session.historyLoading = false;
-      controls.updateControls();
+      if (loading === request) {
+        loading = null;
+        session.historyLoading = false;
+        controls.updateControls();
+      }
     }
     if (result.conversation.archived) {
       if (id === session.activeConversationId) {
@@ -61,9 +88,10 @@ export function createNavigation({
         session.activeConversationId = null;
         rememberSelection();
         transcript.renderTranscript(null);
-        $('#chat-title').textContent = '新对话';
+        setChatTitle();
       }
-      showWorkspacePage(true);
+      showWorkspacePage(true, { updateHistory: false });
+      navigate(workspacePath('usage', { archive: id }), replace);
       archiveDirectory.open = true;
       archive.showArchivedTranscript(result.conversation);
       return;
@@ -79,7 +107,7 @@ export function createNavigation({
     session.activeConversationId = session.activeConversation.id;
     session.backgroundReplies.delete(id);
     rememberSelection();
-    if (!workspaceView.hidden) showWorkspacePage(false);
+    enterChat();
     history.renderHistory();
     const view = transcript.renderTranscript(session.activeConversation, preservePosition, result.running);
     desk.sync();
@@ -89,7 +117,7 @@ export function createNavigation({
     if (row) viewport.jumpToQuestion(row);
     else if (jumpToReply) viewport.jumpToAnswer();
     else if (!preservePosition) viewport.restorePosition();
-    $('#chat-title').textContent = session.activeConversation.title;
+    setChatTitle(session.activeConversation.title);
     if (focus && !compactLayout.matches) input.focus({ preventScroll: true });
     if (view) void replies.reconnectReply(view);
     if (row && readRevision) notifications.readThrough(id, readRevision);
@@ -97,22 +125,23 @@ export function createNavigation({
       notifications.readThrough(id, result.conversation.revision);
   }
 
-  function reset({ focus = true } = {}) {
+  function reset({ focus = true, emptyChat = false } = {}) {
     if (session.uploadingCount || session.historyLoading) return;
     viewport.savePosition();
     if (session.activeConversation) composer.saveDraft();
     replies.detachReply();
     session.activeConversation = null;
     session.activeConversationId = null;
-    if (!workspaceView.hidden) showWorkspacePage(false);
+    if (!workspaceView.hidden) showWorkspacePage(false, { updateHistory: false });
+    navigate(chatPath(null, null, emptyChat));
     closeModelPicker();
 
     viewport.resetScroll();
     rememberSelection();
     history.renderHistory();
     transcript.clearTranscript();
-    setWelcome(true);
-    $('#chat-title').textContent = '新对话';
+    setWelcome(!emptyChat);
+    setChatTitle();
     sidebar.closeMobileSidebar();
     $('#hint').textContent = '';
     composer.restoreDraft();
@@ -122,11 +151,11 @@ export function createNavigation({
 
   function showWorkspacePage(visible, { updateHistory = true, focus = false, files = false, tab = 'usage' } = {}) {
     if (!session.currentUser) return;
+    if (visible) cancelLoading();
     desk.select(visible && !files ? tab : 'usage');
     tab = workspaceView.dataset.tab;
-    const viewName = files ? 'files' : tab === 'usage' ? '' : tab;
-    const path = visible ? '/workspace' + (viewName ? '?view=' + viewName : '') : '/';
-    if (updateHistory && location.pathname + location.search !== path) window.history.pushState(null, '', path);
+    if (updateHistory) navigate(visible ? workspacePath(files ? 'files' : tab)
+      : chatPath(session.activeConversationId, null, $('#welcome').classList.contains('hidden')));
     if (visible) {
       viewport.savePosition();
       composer.inputHistory.cancel();
@@ -137,7 +166,7 @@ export function createNavigation({
     workspaceView.hidden = !visible;
     const heading = files ? '我的文件' : '我的空间';
     $('#space-heading').textContent = heading;
-    if (visible) $('#archive-preview').hidden = true;
+    if (visible) archive.cancelArchive();
     if (wasFiles && !files) $('#library').open = false;
     workspaceView.scrollTop = 0;
     $('#chat-view').hidden = visible;
@@ -150,7 +179,6 @@ export function createNavigation({
     closeModelPicker();
     syncPage();
     history.renderHistory();
-    document.title = visible ? heading + ' · 比鲁' : '比鲁';
     if (visible) {
       if (files) {
         cancelWorkspace();
@@ -172,7 +200,7 @@ export function createNavigation({
       cancelWorkspace();
       archive.cancelArchive();
       if (focus) input.focus();
-      if (!session.activeConversation && session.activeConversationId && !session.historyLoading)
+      if (updateHistory && !session.activeConversation && session.activeConversationId && !session.historyLoading)
         void openConversation(session.activeConversationId, { focus });
       else if (
         session.activeConversation &&
@@ -204,6 +232,7 @@ export function createNavigation({
       const id = !hasDraft && !session.activeConversationId && history.resumeId();
       setWelcome(false);
       if (id) return openConversation(id);
+      if (!session.activeConversationId) navigate(chatPath(null, null, true));
     }
     if (!compactLayout.matches) input.focus({ preventScroll: true });
   }
@@ -216,12 +245,35 @@ export function createNavigation({
   $('#reset').addEventListener('click', reset);
   $('#nav-home').addEventListener('click', () => showWorkspacePage(true, { focus: true }));
   $('#close-workspace').addEventListener('click', () => showWorkspacePage(false, { focus: true }));
-  window.addEventListener('popstate', () =>
-    showWorkspacePage(location.pathname === '/workspace', {
-      updateHistory: false, files: new URLSearchParams(location.search).get('view') === 'files',
-      tab: new URLSearchParams(location.search).get('view'),
-    })
-  );
+  function restoreLocation(initial = false) {
+    if (!session.currentUser) return;
+    cancelLoading();
+    const params = new URLSearchParams(location.search);
+    const tab = params.get('view');
+    if (location.pathname === '/workspace') {
+      showWorkspacePage(true, { updateHistory: false, files: tab === 'files', tab });
+      if (!tab && params.get('archive')) {
+        archiveDirectory.open = true;
+        void archive.openArchivedConversation(params.get('archive'));
+      }
+      return;
+    }
+    const id = params.get('conversation') || (initial && session.activeConversationId);
+    if (!initial && navigationBlocked()) {
+      navigate(chatPath(session.activeConversationId), true);
+      return;
+    }
+    showWorkspacePage(false, { updateHistory: false });
+    if (id) {
+      const value = params.get('position');
+      const position = /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
+      void openConversation(id, { focus: false, position });
+    } else if (initial) {
+      setWelcome(tab !== 'chat');
+      navigate(chatPath(null, null, tab === 'chat'), true);
+    } else reset({ focus: false, emptyChat: tab === 'chat' });
+  }
+  window.addEventListener('popstate', () => restoreLocation());
 
-  return { showWorkspacePage, openConversation, reset };
+  return { showWorkspacePage, openConversation, reset, restoreLocation };
 }

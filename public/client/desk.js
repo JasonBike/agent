@@ -22,6 +22,7 @@ export function createDesk(commands, notifications) {
     pane.hidden = tab === 'usage';
     for (const section of pane.children) section.hidden = section.id !== 'desk-' + tab;
     tasks.hide();
+    projects.hide();
   }
   function show(tab) {
     if (tab === 'projects') projects.show();

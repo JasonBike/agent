@@ -53,11 +53,14 @@ function createDashboard({ historyStore, historyTurns, jokeUsers, transientChats
     return summary;
   }
 
-  function rejectLimited(response, owner, transient = false) {
+  function limitError(owner, transient = false) {
     const running = activeReplies(owner).length + Number(jokeUsers.has(owner)) + (transientChats.get(owner) || 0);
     const limits = historyStore.limits(owner, dayStart());
-    const error =
-      transient && limits.daily ? '当前账号已启用预算，请使用有记录的对话。' : checkLimits(limits, running);
+    return transient && limits.daily ? '当前账号已启用预算，请使用有记录的对话。' : checkLimits(limits, running);
+  }
+
+  function rejectLimited(response, owner, transient = false) {
+    const error = limitError(owner, transient);
     if (!error) return false;
     if (!response) throw Object.assign(new Error(error), { routineLimit: error });
     response.writeHead(429, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error }));
@@ -199,6 +202,6 @@ function createDashboard({ historyStore, historyTurns, jokeUsers, transientChats
     response.end(content);
   }
 
-  return { workspaceSummary, serveAdmin, rejectLimited };
+  return { workspaceSummary, serveAdmin, rejectLimited, limitError };
 }
 export { createDashboard };

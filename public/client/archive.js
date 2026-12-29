@@ -1,3 +1,4 @@
+import { navigate, workspacePath } from './routes.js';
 import { session } from './state.js';
 import { workspaceView, archiveDirectory, $ } from './dom.js';
 import { closeConversationMenu, showHistoryAction } from './menus.js';
@@ -109,6 +110,7 @@ export function createArchive({ history, composer }) {
       const { conversation } = await response.json();
       if (request.signal.aborted) return;
       if (!conversation.archived) throw new Error('这条会话已恢复，可以从最近对话打开');
+      navigate(workspacePath('usage', { archive: id }));
       showArchivedTranscript(conversation);
       locate($('#archive-transcript'), position, query)?.scrollIntoView({ block: 'center' });
     } catch (error) {
@@ -133,6 +135,7 @@ export function createArchive({ history, composer }) {
   $('#close-archive-preview').onclick = () => {
     closePreview();
     $('#archive-preview').hidden = true;
+    navigate(workspacePath('usage'));
     $('#archive-directory summary').focus();
   };
 

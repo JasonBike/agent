@@ -2,6 +2,7 @@
 // Local JSON-RPC fixture. Never starts a real Codex process.
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 if (process.argv.includes('generate-json-schema')) process.exit(0);
 const write = (payload) => console.log(JSON.stringify(payload));
 const approvals = new Map();
@@ -70,7 +71,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       emit('thread/tokenUsage/updated', { tokenUsage: { total: usage, last: usage, modelContextWindow: 10000 } });
       done('completed');
     };
-    if (prompt === 'confirm') {
+    if (prompt === 'next' || prompt === 'slow message' || prompt === 'named') {
+      emit('thread/name/updated', { threadName: '模型建议的标题' });
+    }
+    if (params.outputSchema?.properties?.title) {
+      appendFileSync('title-calls.log', 'title\n');
+      const messages = JSON.parse(prompt);
+      const title = messages.at(-1)?.text === '已收到 hello' ? '首次问候与回应' : '测试会话摘要';
+      setTimeout(() => finish(JSON.stringify({ title })), 120);
+    } else if (prompt === 'confirm') {
       const key = randomUUID();
       approvals.set(key, (answer) => finish(answer.answers?.mode?.answers[0] || 'skipped'));
       write({

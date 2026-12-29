@@ -49,12 +49,6 @@ function flushHistory() {
 $('#history-save-status').addEventListener('click', () => void flushHistory());
 function rememberSelection() {
   localStorage.setItem(userStorageKey('activeConversationId'), session.activeConversationId || '');
-  const url = new URL(location.href);
-  if (url.searchParams.has('conversation')) {
-    if (session.activeConversationId) url.searchParams.set('conversation', session.activeConversationId);
-    else url.searchParams.delete('conversation');
-    window.history.replaceState(null, '', url);
-  }
 }
 function showHistoryMessage(message) {
   $('#hint').textContent = message;

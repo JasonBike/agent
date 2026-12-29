@@ -44,8 +44,8 @@ async function main() {
   const streams = createStreams(runtime);
   const catalog = createCatalog(runtime);
   const approvals = createApprovals({ ...runtime, ...streams });
-  const turns = createTurns({ ...runtime, ...streams });
   const dashboard = createDashboard({ ...runtime, ...streams });
+  const turns = createTurns({ ...runtime, ...streams, limitError: dashboard.limitError });
   const jokes = createJokes({ ...runtime, ...catalog, ...dashboard });
   const events = createEventHandler({
     ...runtime,

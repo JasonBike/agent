@@ -1,7 +1,8 @@
+import { navigate, chatPath } from './routes.js';
 import { readWithReconnect, StreamDisconnected } from './event-stream.js';
 import { session, pendingSteers, navigationBlocked, drafts, pendingStarts } from './state.js';
 import { showHistoryAction } from './menus.js';
-import { input, $, actionButton, workspaceView } from './dom.js';
+import { setChatTitle, input, $, actionButton, workspaceView } from './dom.js';
 import { setWelcome, setCatPose } from '../bilu.js';
 import { rememberSelection, showHistoryMessage, queueConversationSave, flushHistory } from './save-queue.js';
 import { closeModelPicker } from './models.js';
@@ -80,7 +81,8 @@ export function createReplies({
       }
     }
     rememberSelection();
-    $('#chat-title').textContent = session.activeConversation.title;
+    navigate(chatPath(session.activeConversationId));
+    setChatTitle(session.activeConversation.title);
     closeModelPicker();
     const question = messageView.userMessage(text, true, attachments, null, quote);
     const record = {
@@ -218,7 +220,8 @@ export function createReplies({
           session.activeConversation = null;
           session.activeConversationId = null;
           rememberSelection();
-          $('#chat-title').textContent = '新对话';
+          navigate(chatPath(null), true);
+          setChatTitle();
         }
         transcript.renderTranscript(session.activeConversation, true);
         if (!input.value && !session.draftQuote && !session.selectedAttachments.length && !record.action) {

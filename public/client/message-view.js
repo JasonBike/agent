@@ -1,6 +1,36 @@
+import { chatPath } from './routes.js';
 import { attachmentControl } from './markdown.js';
-import { makeIcon, actionButton, messages } from './dom.js';
+import { makeIcon, actionButton, messages, messagePosition, copyText } from './dom.js';
 import { session } from './state.js';
+
+export function messageLinkButton(row) {
+  const button = document.createElement('button');
+  const user = row.classList.contains('user');
+  button.type = 'button';
+  button.className = user ? 'reply-action' : 'reply-button';
+  function paint(label, icon, short) {
+    button.ariaLabel = label;
+    if (user) button.title = label;
+    button.replaceChildren(makeIcon(icon));
+    if (user) button.append(short);
+  }
+  const reset = () => paint('复制消息链接（仅自己可见）', 'link', '链接');
+  reset();
+  button.onclick = async () => {
+    const position = messagePosition(row);
+    if (!session.activeConversationId || position < 0) return;
+    const path = chatPath(session.activeConversationId, position);
+    try {
+      await copyText(new URL(path, location.origin).href);
+      paint('已复制消息链接', 'check', '已复制');
+    } catch {
+      paint('复制失败，请重试', 'x', '复制失败');
+    }
+    clearTimeout(button.copyTimer);
+    button.copyTimer = setTimeout(reset, 1600);
+  };
+  return button;
+}
 
 export function createMessageView({ composer, commands: { startBranch, rewriteQuestion }, viewport }) {
   function userMessage(text, persist = true, attachments = [], liveReply = null, quote = null) {
@@ -39,6 +69,7 @@ export function createMessageView({ composer, commands: { startBranch, rewriteQu
     const controls = document.createElement('div');
     controls.className = 'user-branch';
     controls.append(
+      messageLinkButton(row),
       actionButton('编辑', 'square-pen', () => rewriteQuestion(row, false)),
       branch
     );

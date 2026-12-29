@@ -14,6 +14,7 @@ function createRouter({
   getModels,
   getRateLimits,
   activeReplies,
+  titleUpdates,
   workspaceSummary,
   manageConversation,
   serveSharedConversation,
@@ -192,6 +193,7 @@ function createRouter({
               return { id, status: row?.status, title: row?.title };
             });
           const snapshot = detailed ? {
+            ...titleUpdates(user.id),
             unread: historyStore.tasks.unread(user.id),
             latest: historyStore.tasks.latest(user.id),
           } : {};

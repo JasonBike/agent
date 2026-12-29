@@ -1,3 +1,4 @@
+import { navigate, workspacePath } from './routes.js';
 import { $, makeIcon, formatCount } from './dom.js';
 import { session } from './state.js';
 import { notifyCat } from '../tools.js';
@@ -153,6 +154,7 @@ export function createTasks({ openConversation, notifications }) {
     const button = event.target.closest('button');
     if (!button || button.dataset.filter === filter) return;
     filter = button.dataset.filter;
+    navigate(workspacePath('tasks', { filter }));
     for (const el of $('#task-filters').children) el.setAttribute('aria-pressed', String(button === el));
     void load();
   };
@@ -167,6 +169,10 @@ export function createTasks({ openConversation, notifications }) {
     more.hidden = true;
   }
   function show() {
+    const requested = new URLSearchParams(location.search).get('filter');
+    const buttons = [...$('#task-filters').children];
+    filter = buttons.find(button => button.dataset.filter === requested)?.dataset.filter || '';
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
     notifyCat();
     notifications.updateAlerts();
     renderLive();

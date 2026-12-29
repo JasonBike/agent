@@ -31,6 +31,7 @@ const commands = {
   manageHistory: (...args) => conversationActions.manageHistory(...args),
   openConversationMenu: (...args) => conversationActions.openConversationMenu(...args),
   reset: (...args) => navigation.reset(...args),
+  renderHistory: () => history.renderHistory(),
   updateNotes: () => home.update(),
   updateTasks: (finished) => desk.update(finished),
   openDesk: (tab) => navigation.showWorkspacePage(true, { tab, focus: true }),
@@ -56,7 +57,7 @@ const progress = createProgress({ viewport });
 const playback = createPlayback({ viewport, progress });
 const approvalView = createApprovalView({ controls, progress, viewport });
 const replyActions = createReplyActions({ composer, commands, history, progress, controls });
-const stream = createStream({ progress, messageView, viewport, history, approvalView, playback, controls });
+const stream = createStream({ progress, messageView, viewport, approvalView, playback, controls });
 const transcript = createTranscript({ viewport, messageView, progress, replyActions });
 const replies = createReplies({
   notifications,

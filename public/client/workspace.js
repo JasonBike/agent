@@ -1,3 +1,4 @@
+import { navigate, workspacePath } from './routes.js';
 import { $, formatCount, workspaceView } from './dom.js';
 import { session } from './state.js';
 
@@ -88,6 +89,13 @@ function renderWorkspaceSummary(summary, notice = '') {
 
 async function loadWorkspaceSummary() {
   if (!session.currentUser || workspaceView.hidden || workspaceView.dataset.tab !== 'usage' || workspaceView.classList.contains('files-only')) return;
+  const days = new URLSearchParams(location.search).get('days') === '30' ? 30 : 7;
+  if (days !== workspaceDays) {
+    workspaceStats = null;
+    workspaceDays = days;
+    for (const item of document.querySelectorAll('[data-workspace-days]'))
+      item.setAttribute('aria-pressed', String(Number(item.dataset.workspaceDays) === days));
+  }
   workspaceRequest?.abort();
   const request = new AbortController();
   workspaceRequest = request;
@@ -148,12 +156,7 @@ $('#space-export').addEventListener('click', exportWorkspaceUsage);
 for (const button of document.querySelectorAll('[data-workspace-days]')) {
   button.addEventListener('click', () => {
     const days = Number(button.dataset.workspaceDays);
-    if (days !== workspaceDays) {
-      workspaceStats = null;
-      workspaceDays = days;
-    }
-    for (const item of document.querySelectorAll('[data-workspace-days]'))
-      item.setAttribute('aria-pressed', String(item === button));
+    navigate(workspacePath('usage', { days: days === 30 ? days : '' }));
     void loadWorkspaceSummary();
   });
 }

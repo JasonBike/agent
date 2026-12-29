@@ -1,5 +1,5 @@
 import { clearPreviewCopies } from '../preview.js';
-import { $, makeIcon, workspaceView, input, newContent } from './dom.js';
+import { setChatTitle, $, makeIcon, workspaceView, input, newContent } from './dom.js';
 import { session, userStorageKey, navigationBlocked, pendingStarts, pendingSteers, drafts } from './state.js';
 import { loadModels, syncWorkspacePreferences, closeModelPicker } from './models.js';
 import { flushHistory } from './save-queue.js';
@@ -53,9 +53,10 @@ export function installAuth({
   async function enterWorkspace(user) {
     session.currentUser = user;
     $('#open-admin').hidden = !user.isAdmin;
-    session.activeConversationId =
-      new URLSearchParams(location.search).get('conversation') ||
-      localStorage.getItem(userStorageKey('activeConversationId'));
+    const params = new URLSearchParams(location.search);
+    session.activeConversationId = location.pathname === '/workspace'
+      ? localStorage.getItem(userStorageKey('activeConversationId'))
+      : params.get('conversation') || (!params.has('view') ? localStorage.getItem(userStorageKey('activeConversationId')) : null);
     const name = user.name || user.username;
     $('#profile-name').textContent = name;
     $('#greet-name').textContent = name;
@@ -65,10 +66,7 @@ export function installAuth({
     $('#auth-screen').hidden = true;
     $('#app').classList.remove('auth-locked');
     sidebar.updateSidebar();
-    navigation.showWorkspacePage(location.pathname === '/workspace', {
-      tab: new URLSearchParams(location.search).get('view'),
-      updateHistory: false, files: new URLSearchParams(location.search).get('view') === 'files',
-    });
+    navigation.restoreLocation(true);
     home.start();
     desk.sync();
     quota.startUsagePolling();
@@ -144,7 +142,7 @@ export function installAuth({
     closeModelPicker();
     closeConversationMenu();
     setWelcome(true);
-    $('#chat-title').textContent = '新对话';
+    setChatTitle();
     document.title = '比鲁';
     $('#hint').textContent = '';
     $('#archive-transcript').replaceChildren();

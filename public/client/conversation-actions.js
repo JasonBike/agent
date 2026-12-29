@@ -1,6 +1,6 @@
 import { session, pendingStarts, userStorageKey } from './state.js';
 import { showActionMenu, showHistoryAction } from './menus.js';
-import { copyText, $ } from './dom.js';
+import { setChatTitle, copyText, $ } from './dom.js';
 import { pendingHistory } from './save-queue.js';
 import { chooseProject } from './projects.js';
 
@@ -132,7 +132,7 @@ export function createConversationActions({
           // Settings may have been read before a newer reply revision or thread ID.
           const { title, customTitle, locked, pinned, shareToken } = result.conversation;
           Object.assign(session.activeConversation, { title, customTitle, locked, pinned, shareToken });
-          $('#chat-title').textContent = session.activeConversation.title;
+          setChatTitle(session.activeConversation.title);
         }
       }
       if (change.remove || change.archived) notifications.updateUnread(conversation.id);

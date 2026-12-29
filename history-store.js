@@ -210,6 +210,16 @@ export async function openHistoryStore(dataDirectory) {
         messages: JSON.parse(row.messages),
       });
     },
+    updateAutoTitle(owner, id, previous, title) {
+      return transaction(() => {
+        const row = find.get(owner, id);
+        if (!row || row.customTitle || row.locked || row.title !== previous) return false;
+        db.prepare('UPDATE conversations SET title=? WHERE row_id=?').run(title, row.row_id);
+        searchDelete.run(row.row_id);
+        indexConversation(row.row_id, owner, title, JSON.parse(row.messages));
+        return true;
+      });
+    },
     conversationSummary(owner, id) {
       return findSummary.get(owner, id);
     },

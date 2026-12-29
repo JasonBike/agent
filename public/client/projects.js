@@ -1,7 +1,7 @@
 import { $, input, makeIcon } from './dom.js';
 import { session, navigationBlocked } from './state.js';
 import { showActionMenu, showHistoryAction } from './menus.js';
-import { setWelcome } from '../bilu.js';
+import { navigate, workspacePath } from './routes.js';
 import { closePreview, preview } from '../preview.js';
 
 // All identifiers and assignments are account-scoped by the server. No
@@ -147,11 +147,10 @@ export function createProjectsUI({ openConversation, reset, openDesk }) {
 
   function start(project) {
     if (navigationBlocked()) return;
-    reset({ focus: false });
+    reset({ focus: false, emptyChat: true });
     // Ignore the response of the reset's ungrouped-draft refresh.
     stripVersion++;
     draft = project.id;
-    setWelcome(false);
     paintStrip(draft, null);
     input.focus({ preventScroll: true });
   }
@@ -289,7 +288,12 @@ export function createProjectsUI({ openConversation, reset, openDesk }) {
     return block;
   }
 
-  async function openProject(adding = false) {
+  function projectPath() {
+    return workspacePath('projects', { project: selected, type: currentType === 'file' ? 'file' : '' });
+  }
+
+  async function openProject(adding = false, replace = false) {
+    navigate(projectPath(), replace);
     const version = ++pageVersion;
     clearTimeout(searchTimer);
     const id = selected;
@@ -361,6 +365,13 @@ export function createProjectsUI({ openConversation, reset, openDesk }) {
     await load();
   }
 
+  function restore() {
+    const params = new URLSearchParams(location.search);
+    selected = params.get('project') || selected;
+    currentType = params.get('type') === 'file' ? 'file' : 'chat';
+    return show();
+  }
+
   async function show() {
     closePreview();
     const version = ++pageVersion;
@@ -380,14 +391,20 @@ export function createProjectsUI({ openConversation, reset, openDesk }) {
       if (!projects.some((p) => p.id === selected)) selected = projects[0]?.id;
       sidebar();
       if (!selected || target) editor(null, target);
-      else await openProject();
+      else await openProject(false, true);
+      if (!selected) navigate(workspacePath('projects'), true);
     } catch (error) {
       if (version === pageVersion) detail.replaceChildren(element('p','project-hint','项目暂时不可用'), button('重试','refresh-cw',show));
     }
   }
 
   ui = {
-    show, sync, choose, draftId: () => draft,
+    show: restore, sync, choose,
+    hide() {
+      pageVersion++;
+      clearTimeout(searchTimer);
+    },
+    draftId: () => draft,
     clear() {
       stripVersion++;
       pageVersion++;
