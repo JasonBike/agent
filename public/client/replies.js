@@ -52,6 +52,8 @@ export function createReplies({
       return;
     notifications.updateUnread(session.activeConversationId);
     const quote = session.draftQuote;
+    const skill = composer.skillPicker.selected;
+    composer.skillPicker.restore(null);
     composer.setDraftQuote(null);
     const attachments = session.selectedAttachments.slice();
     session.selectedAttachments = [];
@@ -84,7 +86,7 @@ export function createReplies({
     navigate(chatPath(session.activeConversationId));
     setChatTitle(session.activeConversation.title);
     closeModelPicker();
-    const question = messageView.userMessage(text, true, attachments, null, quote);
+    const question = messageView.userMessage(text, true, attachments, null, quote, skill?.name);
     const record = {
       role: 'assistant',
       action,
@@ -103,6 +105,7 @@ export function createReplies({
     input.focus({ preventScroll: true });
     viewport.showSentQuestion(question);
     view.submitting = true;
+    view.skill = skill;
     await followReply(view, () => stream.runCodex(view, text, attachments, quote));
   }
 
@@ -225,15 +228,17 @@ export function createReplies({
         }
         transcript.renderTranscript(session.activeConversation, true);
         if (!input.value && !session.draftQuote && !session.selectedAttachments.length && !record.action) {
+          composer.skillPicker.restore(view.skill);
           composer.setDraftQuote(sent.quote);
           input.value = sent.text;
           session.selectedAttachments = sent.attachments;
           composer.renderAttachmentList();
           input.dispatchEvent(new Event('input'));
         }
-        showHistoryAction(error, true);
         if (response.status !== 429 && session.activeConversation)
           await openConversation(conversation.id, { focus: false });
+        if (view.skill) showHistoryMessage(error);
+        else showHistoryAction(error, true);
         void history.loadHistoryPage();
         return;
       }

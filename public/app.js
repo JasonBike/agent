@@ -1,3 +1,4 @@
+import { navigationBlocked } from './client/state.js';
 import { createDesk } from './client/desk.js';
 import { installTheme } from './client/theme.js';
 import { createQuota } from './client/quota.js';
@@ -34,6 +35,16 @@ const commands = {
   renderHistory: () => history.renderHistory(),
   updateNotes: () => home.update(),
   updateTasks: (finished) => desk.update(finished),
+  useSkill(skill) {
+    if (navigationBlocked()) return;
+    navigation.reset({ focus: false, emptyChat: true });
+    composer.skillPicker.select(skill);
+    document.querySelector('#input').focus({ preventScroll: true });
+  },
+  openSkillDraft(conversationId) {
+    navigation.showWorkspacePage(true, { tab: 'skills' });
+    desk.skillFromConversation(conversationId);
+  },
   openDesk: (tab) => navigation.showWorkspacePage(true, { tab, focus: true }),
   loadArchivePage: (...args) => archive.loadArchivePage(...args),
   startBranch: (...args) => replyActions.startBranch(...args),

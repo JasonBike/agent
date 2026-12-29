@@ -16,6 +16,7 @@ export function createStream({ progress, messageView, viewport, approvalView, pl
       body: JSON.stringify({
         prompt,
         quote,
+        skillId: view.skill?.id,
         action: view.record.action,
         sessionId: view.conversation.threadId,
         conversationId: view.conversation.id,

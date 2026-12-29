@@ -69,7 +69,7 @@ export async function startFixture() {
       const cookie = res.headers.get('set-cookie').split(';')[0];
       const user = (await res.json()).user;
       const request = (path, body, method = body ? 'POST' : 'GET') =>
-        fetch(base + path, { method, headers: { cookie }, body: body && JSON.stringify(body) });
+        fetch(base + path, { method, headers: { cookie, ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) });
       return { cookie, user, request };
     }
     return { base, dir, register, close };

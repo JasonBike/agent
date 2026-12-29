@@ -33,7 +33,7 @@ export function messageLinkButton(row) {
 }
 
 export function createMessageView({ composer, commands: { startBranch, rewriteQuestion }, viewport }) {
-  function userMessage(text, persist = true, attachments = [], liveReply = null, quote = null) {
+  function userMessage(text, persist = true, attachments = [], liveReply = null, quote = null, skillName) {
     const row = document.createElement('article');
     row.className = 'message user';
     const card = document.createElement('div');
@@ -41,6 +41,14 @@ export function createMessageView({ composer, commands: { startBranch, rewriteQu
     const bubble = document.createElement('div');
     bubble.className = 'user-bubble';
     bubble.textContent = text;
+    if (skillName) {
+      const skill = document.createElement('div');
+      skill.className = 'sent-skill';
+      const label = document.createElement('span');
+      label.textContent = '$' + skillName;
+      skill.append(makeIcon('blocks'), label);
+      card.append(skill);
+    }
     if (quote) card.append(composer.sentQuote(quote));
     card.append(bubble);
     if (attachments.length) {
@@ -83,7 +91,7 @@ export function createMessageView({ composer, commands: { startBranch, rewriteQu
     } else messages.append(row);
     viewport.questions.add(row, text, attachments);
     if (persist && session.activeConversation) {
-      session.activeConversation.messages.push({ role: 'user', text, attachments, quote });
+      session.activeConversation.messages.push({ role: 'user', text, attachments, quote, skillName });
     }
     return row;
   }

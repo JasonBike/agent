@@ -159,6 +159,7 @@ export function installAuth({
     clearWorkspace();
     archive.clearArchive();
     composer.inputHistory.reset();
+    composer.skillPicker.restore(null);
     composer.library.clear();
     clearQuestionDrafts();
     drafts.clear();

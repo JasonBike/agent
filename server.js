@@ -16,6 +16,7 @@ import { createChat } from './backend/chat.js';
 import { createConversations } from './backend/conversations.js';
 import { createUploads } from './backend/uploads.js';
 import { createRouter } from './backend/router.js';
+import { createSkills } from './backend/skills.js';
 import { createRoutines } from './backend/routines.js';
 import http from 'node:http';
 
@@ -47,7 +48,9 @@ async function main() {
   const dashboard = createDashboard({ ...runtime, ...streams });
   const turns = createTurns({ ...runtime, ...streams, limitError: dashboard.limitError });
   const jokes = createJokes({ ...runtime, ...catalog, ...dashboard });
+  const skills = createSkills({ ...runtime, ...catalog, ...dashboard });
   const events = createEventHandler({
+    ...skills,
     ...runtime,
     ...streams,
     ...catalog,
@@ -56,11 +59,12 @@ async function main() {
     ...jokes,
     recordTurnUsage: createUsageRecorder(streams),
   });
-  const chat = createChat({ ...runtime, ...streams, ...turns, ...catalog, ...dashboard });
+  const chat = createChat({ ...runtime, ...skills, ...streams, ...turns, ...catalog, ...dashboard });
   const routines = createRoutines({ ...runtime, ...chat });
   const conversations = createConversations(runtime);
   const uploads = createUploads(runtime);
   const route = createRouter({
+    handleSkills: skills.handleSkills,
     ...runtime,
     ...streams,
     ...catalog,

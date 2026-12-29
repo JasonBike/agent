@@ -138,6 +138,7 @@ export function createAnalytics(db) {
     FROM live_conversations c,json_each(c.stats,'$.models') m
     WHERE c.updated>=?*60000 AND (?='' OR c.owner=?) AND json_extract(m.value,'$[0]')>=?
     UNION ALL SELECT model,total FROM title_usage WHERE minute>=? AND (?='' OR owner=?)
+    UNION ALL SELECT model,total FROM skill_usage WHERE minute>=? AND (?='' OR owner=?)
     UNION ALL SELECT model,total FROM joke_calls WHERE started>=?*60000 AND (?='' OR owner=?) AND total IS NOT NULL
     ) GROUP BY model ORDER BY total DESC`);
   return {
@@ -155,7 +156,7 @@ export function createAnalytics(db) {
         return {
           daily: daily.all(dayStart, owner, owner),
           ranking: ranking.all(since, owner, owner, since),
-          models: breakdown.all(since, owner, owner, since, since, owner, owner, since, owner, owner),
+          models: breakdown.all(since, owner, owner, since, since, owner, owner, since, owner, owner, since, owner, owner),
         };
       },
       stats(owner) {
@@ -166,6 +167,10 @@ export function createAnalytics(db) {
       },
       recordTitleUsage(owner, minute, { model, usage }) {
         db.prepare('INSERT INTO title_usage VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(owner, minute, model, ...tokenFields.map(key => usage[key]));
+      },
+      recordSkillUsage(owner, minute, { model, usage }) {
+        db.prepare('INSERT INTO skill_usage VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(owner, minute, model, ...tokenFields.map(key => usage[key]));
       },
       startJoke(owner, model, started) {

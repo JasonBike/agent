@@ -2,7 +2,8 @@
 // Local JSON-RPC fixture. Never starts a real Codex process.
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 if (process.argv.includes('generate-json-schema')) process.exit(0);
 const write = (payload) => console.log(JSON.stringify(payload));
 const approvals = new Map();
@@ -41,7 +42,25 @@ for await (const line of createInterface({ input: process.stdin })) {
     });
   else if (method === 'account/rateLimits/read')
     reply({ rateLimits: { primary: { windowDurationMins: 10080, usedPercent: 2 } } });
-  else if (method === 'thread/start' || method === 'thread/resume') reply({ thread: { id: threadId } });
+  else if (method === 'skills/list') {
+    const data = params.cwds.map(cwd => {
+      const skills = [];
+      const scan = directory => {
+        if (!existsSync(directory)) return;
+        for (const name of readdirSync(directory)) {
+          if (name === '_bilu_public') scan(join(directory, name));
+          const file = join(directory, name, 'SKILL.md');
+          if (existsSync(file)) skills.push({ name, description: 'purpose-' + name, enabled: true, path: realpathSync(file) });
+        }
+      };
+      scan(join(cwd, '.agents', 'skills'));
+      return { cwd, skills, errors: [] };
+    });
+    reply({ data });
+  } else if (method === 'thread/start' || method === 'thread/resume') {
+    if (!params.ephemeral) appendFileSync('skill-calls.log', JSON.stringify({ method, cwd: params.cwd }) + '\n');
+    reply({ thread: { id: threadId } });
+  }
   else if (method === 'thread/read')
     reply({
       thread: {
@@ -74,7 +93,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (prompt === 'next' || prompt === 'slow message' || prompt === 'named') {
       emit('thread/name/updated', { threadName: '模型建议的标题' });
     }
-    if (params.outputSchema?.properties?.title) {
+    const skill = params.input?.find(item => item.type === 'skill');
+    if (prompt === 'auto-skill-check')
+      appendFileSync('implicit.log', JSON.stringify(params.input) + '\n');
+    if (skill) appendFileSync('skill-calls.log', JSON.stringify({ prompt, skill }) + '\n');
+    if (params.outputSchema?.properties?.instructions) {
+      const source = JSON.parse(prompt);
+      const name = source.conversation ? 'from-conversation' : 'meeting-notes';
+      finish(JSON.stringify({ name, description: '整理会议记录', instructions: '先列结论，再列待办。' }));
+    } else if (params.outputSchema?.properties?.title) {
       appendFileSync('title-calls.log', 'title\n');
       const messages = JSON.parse(prompt);
       const title = messages.at(-1)?.text === '已收到 hello' ? '首次问候与回应' : '测试会话摘要';

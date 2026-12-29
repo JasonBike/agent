@@ -228,7 +228,7 @@ export function createNavigation({
     closePreview();
     if (!$('#welcome').classList.contains('hidden')) {
       // Home drafts belong to a new conversation, never to an older thread.
-      const hasDraft = input.value || session.draftQuote || session.selectedAttachments.length;
+      const hasDraft = input.value || session.draftQuote || session.selectedAttachments.length || composer.skillPicker.selected;
       const id = !hasDraft && !session.activeConversationId && history.resumeId();
       setWelcome(false);
       if (id) return openConversation(id);

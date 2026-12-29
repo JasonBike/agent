@@ -1,6 +1,6 @@
 import hljs from 'highlight.js';
 
-async function readJson(request, maxBytes = 30000) {
+async function readBody(request, maxBytes) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
@@ -8,7 +8,11 @@ async function readJson(request, maxBytes = 30000) {
     if (size > maxBytes) throw new Error('请求过长');
     chunks.push(chunk);
   }
-  return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
+  return Buffer.concat(chunks, size);
+}
+
+async function readJson(request, maxBytes = 30000) {
+  return JSON.parse((await readBody(request, maxBytes)).toString('utf8'));
 }
 
 async function handleHighlight(request, response) {
@@ -33,4 +37,4 @@ async function handleHighlight(request, response) {
   response.end(JSON.stringify({ html: highlighted }));
 }
 
-export { readJson, handleHighlight };
+export { readBody, readJson, handleHighlight };

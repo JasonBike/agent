@@ -66,7 +66,7 @@ export function branchFrom(source, position, summary) {
     throw new Error('请从已保存的消息创建分支');
   }
   const messages = source.messages.slice(summary ? position : 0, position + 1)
-    .map(({ role, text, attachments, quote }) => ({ role, text, attachments, quote, inherited: true, status: 'completed' }));
+    .map(({ role, text, attachments, quote, skillName }) => ({ role, text, attachments, quote, ...(skillName && { skillName }), inherited: true, status: 'completed' }));
   if (JSON.stringify(messages).length > 500000) throw new Error('内容过长，请先总结再开启新对话');
   const now = Date.now();
   return { ownerId: source.ownerId, id: randomUUID(), threadId: null, revision: 1,

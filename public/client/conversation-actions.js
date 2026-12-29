@@ -6,7 +6,7 @@ import { chooseProject } from './projects.js';
 
 export function createConversationActions({
   controls,
-  commands: { reset, loadArchivePage },
+  commands: { reset, loadArchivePage, openSkillDraft },
   notifications,
   composer,
   history,
@@ -26,6 +26,7 @@ export function createConversationActions({
           () => manageHistory(conversation, { pinned: !conversation.pinned }),
         ],
         ['重命名', 'pencil', () => confirmHistoryAction(conversation, 'rename', trigger), locked],
+        ['从对话创建技能', 'blocks', () => openSkillDraft(conversation.id), waitForReply],
         ['所属项目', 'folder-open', () => chooseProject('chat', conversation.id, trigger), waitForReply],
       ],
       [

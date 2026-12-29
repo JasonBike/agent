@@ -105,8 +105,8 @@ export function createReplyActions({
     button.onclick = () => {
       if (session.activeReply || !session.activeConversation?.threadId || navigationBlocked()) return;
       $('#context-card').hidePopover();
-      if (input.value || session.draftQuote || session.selectedAttachments.length)
-        return showHistoryAction('请先处理输入框中的草稿、引用和附件。');
+      if (input.value || session.draftQuote || session.selectedAttachments.length || composer.skillPicker.selected)
+        return showHistoryAction('请先处理输入框中的草稿、引用、附件和技能。');
       const action = button.dataset.action;
       void send(
         action === 'compact'

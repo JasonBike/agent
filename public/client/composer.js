@@ -1,3 +1,4 @@
+import { createSkillPicker } from './skill-picker.js';
 import { installInputHistory } from './input-history.js';
 import { $, input, form, makeIcon, workspaceView } from './dom.js';
 import { session, navigationBlocked, drafts, userStorageKey } from './state.js';
@@ -6,12 +7,13 @@ import { installLibrary } from '../library.js';
 import { showHistoryAction } from './menus.js';
 import { closePreview } from '../preview.js';
 
-export function createComposer({ commands: { openConversation, showWorkspacePage, send }, controls }) {
+export function createComposer({ commands: { openConversation, showWorkspacePage, openDesk, send }, controls }) {
   function resize() {
     input.style.height = 'auto';
     input.style.height = input.scrollHeight + 'px';
   }
   const inputHistory = installInputHistory({ input, form, session, resize });
+  const skillPicker = createSkillPicker({ openDesk, saveDraft });
   const quoteCard = $('#draft-quote');
   function fillQuote(card, quote) {
     const labels = { assistant: '比鲁的回复', user: '我的消息', tool: '执行记录', conversation: '对话片段' };
@@ -83,11 +85,12 @@ export function createComposer({ commands: { openConversation, showWorkspacePage
   function saveDraft() {
     if (!session.currentUser || (!session.activeConversation && session.activeConversationId)) return;
     const text = inputHistory.draftText();
-    if (text || session.draftQuote || session.selectedAttachments.length) {
+    if (text || session.draftQuote || session.selectedAttachments.length || skillPicker.selected) {
       drafts.set(session.activeConversationId, {
         text,
         attachments: session.selectedAttachments,
         quote: session.draftQuote,
+        skill: skillPicker.selected,
       });
       try {
         localStorage.setItem(
@@ -107,6 +110,7 @@ export function createComposer({ commands: { openConversation, showWorkspacePage
         localStorage.getItem(userStorageKey('draft:' + (session.activeConversationId || 'new')))
       );
     } catch {}
+    skillPicker.restore(draft?.skill);
     setDraftQuote(draft?.quote);
     input.value = draft?.text || '';
     session.selectedAttachments = draft?.attachments || [];
@@ -285,6 +289,7 @@ export function createComposer({ commands: { openConversation, showWorkspacePage
 
   return {
     inputHistory,
+    skillPicker,
     forgetDraft,
     sentQuote,
     setDraftQuote,

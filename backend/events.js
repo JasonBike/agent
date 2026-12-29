@@ -9,6 +9,8 @@ function createEventHandler({
   writeRpc,
   jokeGenerator,
   titleGenerator,
+  skillGenerator,
+  invalidateSkills,
   sendToThread,
   recordReplyText,
   recordTurnUsage,
@@ -17,9 +19,11 @@ function createEventHandler({
   resolveApproval,
   reset,
 }) {
+  const generators = [titleGenerator, jokeGenerator, skillGenerator];
   function handleAppServerMessage(message) {
+    if (message.method === 'skills/changed') return invalidateSkills();
     if (message.id !== undefined && typeof message.method === 'string') {
-      if (jokeGenerator.owns(message.params?.threadId) || titleGenerator.owns(message.params?.threadId)) {
+      if (generators.some(generator => generator.owns(message.params?.threadId))) {
         writeRpc({ id: message.id, error: { code: -32601, message: 'Tools unavailable for background generation' } });
         return;
       }
@@ -30,8 +34,7 @@ function createEventHandler({
     if (typeof message.method !== 'string') return;
     const threadId = message.params?.threadId || message.params?.thread?.id;
     if (!threadId) return;
-    if (titleGenerator.handle(threadId, message.method, message.params)) return;
-    if (jokeGenerator.handle(threadId, message.method, message.params)) return;
+    if (generators.some(generator => generator.handle(threadId, message.method, message.params))) return;
     if (message.method === 'serverRequest/resolved') {
       const request = [...pendingApprovals.values()].find(
         (a) => a.params.threadId === threadId && a.id === message.params.requestId
@@ -167,8 +170,8 @@ function createEventHandler({
 
   function onDisconnect(error) {
     reset();
-    jokeGenerator.disconnect();
-    titleGenerator.disconnect();
+    invalidateSkills();
+    for (const generator of generators) generator.disconnect();
     pendingApprovals.clear();
 
     for (const run of historyTurns.values()) {

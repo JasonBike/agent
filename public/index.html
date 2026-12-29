@@ -16,6 +16,8 @@
   <link rel="stylesheet" href="/vendor/texmath.css">
   <link rel="stylesheet" href="/vendor/github-dark.min.css">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/styles/skills.css">
+  <link rel="stylesheet" href="/styles/skill-picker.css">
 </head>
 <body>
 <section class="auth-screen" id="auth-screen" aria-labelledby="auth-heading" hidden>
@@ -223,6 +225,10 @@
             <button type="button" class="tool-button" id="remove-quote" aria-label="移除引用" title="移除引用"><i class="icon-x" aria-hidden="true"></i></button>
           </div>
           <div class="attachment-row" id="attachment-row" hidden></div>
+          <div id="skill-chip" hidden>
+            <i class="icon-blocks" aria-hidden="true"></i><span></span>
+            <button type="button" id="skill-remove" aria-label="移除技能" title="移除技能"><i class="icon-x" aria-hidden="true"></i></button>
+          </div>
           <button type="button" id="restore-input" title="Esc 还原草稿" hidden></button>
           <textarea id="input" rows="2" placeholder="今天，想让比鲁帮你做点什么？" maxlength="12000" aria-label="输入消息"></textarea>
           <div class="composer-bottom">
@@ -230,6 +236,9 @@
               <i class="icon-plus" aria-hidden="true"></i>
             </button>
             <button class="tool-button" id="history-trigger" type="button" aria-label="输入历史" aria-expanded="false" aria-controls="input-history" title="输入历史 · 空输入框按 ↑"><i class="icon-history" aria-hidden="true"></i></button>
+            <button class="tool-button" id="skill-trigger" type="button" popovertarget="skill-picker" aria-label="选择技能" aria-expanded="false" aria-controls="skill-picker" title="选择技能 · 输入 $ 快速查找">
+              <i class="icon-blocks" aria-hidden="true"></i><span>技能</span>
+            </button>
             <input id="file-input" type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.odt,.ods,.odp,.txt,.md,.markdown,.json,.csv,.tsv,.yaml,.yml,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.java,.sql,.log,.toml,.sh,.rs,.swift">
             <div class="model-controls">
               <select id="model-select" hidden disabled></select>
@@ -331,6 +340,7 @@
         <nav id="desk-nav" aria-label="工作区">
           <button data-desk="tasks"><i class="icon-list-checks"></i>任务</button>
           <button data-desk="projects"><i class="icon-folders"></i>项目</button>
+          <button data-desk="skills"><i class="icon-blocks"></i>技能</button>
           <button data-desk="routines"><i class="icon-clock"></i>定时</button>
           <button data-desk="memory"><i class="icon-book-heart"></i>记忆</button>
           <button data-desk="usage"><i class="icon-chart-no-axes-column"></i>概览</button>
@@ -370,6 +380,7 @@
             <button class="history-more" type="button" id="task-more" hidden>加载更多</button>
           </section>
           <section id="desk-projects" hidden></section>
+          <section id="desk-skills" hidden aria-label="技能管理"></section>
           <section id="desk-routines" hidden></section>
           <section id="desk-memory" hidden></section>
         </div>
@@ -509,6 +520,15 @@
     <div class="turn-report"></div>
   </section>
 </template>
+<section class="popover" id="skill-picker" popover aria-label="选择技能">
+  <header>
+    <strong>本次使用的技能</strong>
+    <button type="button" id="skill-manage">管理技能<i class="icon-arrow-up-right" aria-hidden="true"></i></button>
+  </header>
+  <input id="skill-query" type="search" placeholder="搜索技能名称或描述" aria-label="搜索技能" aria-controls="skill-options" autocomplete="off">
+  <div id="skill-options" role="listbox" aria-label="可用技能"></div>
+  <p id="skill-status" role="status" hidden></p>
+</section>
 <section class="popover" id="input-history" popover aria-label="输入历史">
   <header><strong>输入历史</strong><button type="button" class="tool-button" aria-label="关闭输入历史" popovertarget="input-history" popovertargetaction="hide"><i class="icon-x"></i></button></header>
   <div class="input-history-scope"><button type="button" data-scope="chat">当前对话</button><button type="button" data-scope="account">我的对话</button></div>

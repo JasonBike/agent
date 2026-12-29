@@ -17,14 +17,30 @@
 | 消息显示与流式播放 | `public/client/stream.js`、`playback.js`、`markdown.js`、`progress.js` |
 | 未读提示、滚动和问题索引 | `public/client/notifications.js`、`viewport.js`、`public/question-index.js` |
 | 主题和布局 | `public/style.css` 按原有层叠顺序导入 `public/styles/` 中的文件 |
+| 技能库、权限、ZIP 与聊天选择器 | `backend/skills.js`、`skill-library.js`、`skill-files.js`、`public/client/skills.js`、`skill-picker.js` |
 | 文件预览和版本比较 | `documents.js`、`public/library.js`、`public/review.js` |
 
 ## 工作台与比鲁
 
-- `public/client/desk.js` 负责「任务、项目、定时、记忆、概览」的页内切换。路径为 `/workspace?view=tasks`、`projects`、`routines`、`memory`。概览沿用 `/workspace`。
+- `public/client/desk.js` 负责「任务、项目、技能、定时、记忆、概览」的页内切换。路径为 `/workspace?view=tasks`、`projects`、`skills`、`routines`、`memory`。概览沿用 `/workspace`。
 - `backend/storage/tasks.js` 在终稿写事务内登记每轮的步骤名称、状态、产物引用和已读标志。历史正文按点击加载。通过 `GET /api/codex/runs?details=1` 获取运行摘要与未读，`GET /api/tasks` 分页，`POST /api/tasks/read` 按账号、会话、已看到的修订号确认。
 - 项目和日程使用 `backend/storage/projects.js`、`backend/storage/routines.js` 新增的表。定时器只在监听成功后启动，先事务领取再调用共享聊天管线。每个数据目录只启动一个进程。
 - 比鲁的动作来自 `public/bilu.svg`，由 `public/bilu.js` 根据交互、空闲计时和前后台任务切换。`public/client/theme.js` 管理场景，`weather.js` 与 `snowfall.js` 分别处理天气和雪花。
+
+## 技能管理
+
+| 接口 | 行为 |
+| --- | --- |
+| `GET /api/skills` | 按登录账号列出个人与公共技能，返回权限和异常目录提示 |
+| `POST /api/skills` | 按 name、description、instructions 和 scope 生成 SKILL.md |
+| `GET / PATCH / DELETE /api/skills/:id` | 查看、修改描述和正文、切换 enabled 或删除 |
+| `POST /api/skills/import?scope=personal`、`GET /api/skills/:id/export` | 传输原始 ZIP 数据 |
+| `POST /api/skills/:id/publish` | 管理员将自己的个人技能发布为公共技能 |
+| `POST /api/skills/draft` | 以 prompt 或所属账号的 conversationId 生成草稿，用户明确保存后才写入磁盘 |
+
+技能正文和资源以文件为准，管理员角色沿用原有授权。只接受作用域和名称构成的 ID，路径由服务端推导。技能变更串行执行，导入时先校验全部条目，再在扫描目录外暂存并移动。避免与其他实例并发管理同一组目录。AI 草稿复用独立的临时线程，用量单独写入 `skill_usage`，不增加会话数。
+
+`POST /api/codex` 接受可选的 `skillId`。点选后服务端按实际 cwd 强制刷新 `skills/list`，匹配启用状态、名称和文件路径，再向 `turn/start` 同时传递文字提及和原生 skill 输入。历史只记录用户原话与 `skillName`。自动选择使用按 cwd 缓存的原生技能目录，写入、`skills/changed` 或断线后清空缓存。新建和恢复线程使用一致的账号目录。不要用共享进程的全局技能开关实现个人停用。
 
 ## 消息生命周期
 
@@ -38,7 +54,7 @@
 
 `conversations.messages` 继续保留完整会话。生成期间约每 350 ms 合并一次变动，只向新增的 `reply_checkpoints` 表写入当前一轮的补充消息、回复和用量。用量视图将尚未提交的增量与历史统计合并。最终事务写回完整会话并删除对应临时记录，防止重复计数。
 
-重启时先恢复 `.data/pending-replies` 中的终稿，再把版本仍匹配的进度记录合并为已中断回复。尚未写入数据库或待保存文件的数据可能丢失。每个数据目录只运行一个服务进程。升级或回退前先等运行中任务结束，停止服务并备份整个 `.data` 目录。旧版本无法读取新表中的未完成进度。
+重启时先恢复 `.data/pending-replies` 中的终稿，再把版本仍匹配的进度记录合并为已中断回复。尚未写入数据库或待保存文件的数据可能丢失。每个数据目录只运行一个服务进程。升级或回退前先等运行中任务结束，停止服务并备份整个 `.data` 和公共技能所在的 `.agents` 目录。旧版本无法读取新表中的未完成进度。
 
 输入历史仅复用已发送的文字。当前对话直接读页面已有消息，账号范围按需查询最近活跃的 50 条未归档会话，最多取 50 条输入。跳过继承的分支副本和自动指令，不把原附件、引用或工具详情放进新问题。
 

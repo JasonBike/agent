@@ -16,7 +16,7 @@ export function createEphemeralGenerator(rpc, readUsage, timeoutMs = 30000) {
       // This thread has exactly one turn. Events are cumulative, not increments.
       run.usage = readUsage(params.tokenUsage?.total) || run.usage;
     } else if (method === 'item/agentMessage/delta') {
-      run.text = (run.text + params.delta).slice(-4096);
+      run.text = (run.text + params.delta).slice(-65536);
     } else if (method === 'item/completed' && params.item?.type === 'agentMessage' && params.item.text) {
       run.text = params.item.text;
     } else if (method === 'turn/completed') {

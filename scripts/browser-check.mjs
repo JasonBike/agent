@@ -36,8 +36,14 @@ try {
     ],
     { stdio: 'ignore', env: { HOME: app.dir, PATH: '/usr/bin:/bin', TMPDIR: app.dir } }
   );
-  for (let i = 0; i < 100 && !fs.existsSync(app.dir + '/chrome/DevToolsActivePort'); i++) await wait(100);
-  const port = fs.readFileSync(app.dir + '/chrome/DevToolsActivePort', 'utf8').split('\n')[0];
+  const portFile = app.dir + '/chrome/DevToolsActivePort';
+  let port;
+  // Chrome can create the file a moment before it writes the port.
+  for (let i = 0; i < 100 && !port; i++) {
+    await wait(100);
+    if (fs.existsSync(portFile)) port = Number(fs.readFileSync(portFile, 'utf8').split('\n')[0]);
+  }
+  if (!port) throw new Error('Chrome did not publish its debugging port');
   const tab = (await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()).find(
     (t) => t.type === 'page'
   );
@@ -343,6 +349,32 @@ try {
   await until("document.title==='手动标题 · 比鲁'");
   console.log('Browser tab titles, manual names, first-turn generation and private message links passed.');
   console.log('Chat URLs, cross-thread back/forward, direct links and persisted titles passed.');
+  await click('#history .selected [data-conversation-menu]');
+  await click('#conversation-menu .icon-blocks');
+  await until("document.querySelector('#skill-dialog [name=conversationId]')?.value===" + JSON.stringify(firstId));
+  assert.equal(await js('location.search'), '?view=skills');
+  await click('#skill-dialog [type=submit]');
+  await until("document.querySelector('#skill-dialog [name=name]')?.value==='from-conversation'");
+  assert.equal(await js("document.querySelectorAll('.skill-card').length"), 0);
+  await click('#skill-dialog [type=submit]');
+  await until("!!document.querySelector('.skill-card[data-name=from-conversation] [data-action=use]')");
+  await click('.skill-card [data-action=use]');
+  await until("document.querySelector('#skill-chip span').textContent==='$from-conversation'");
+  await click('#skill-remove');
+  await js("document.querySelector('#input').focus()");
+  await rpc('Input.insertText', { text: '$from' });
+  await until("!!document.querySelector('#skill-options [data-skill-id]')");
+  await key('Enter');
+  await until("document.querySelector('#input').value==='' && !document.querySelector('#skill-chip').hidden");
+  await send('整理记录');
+  await finish();
+  await until("document.querySelector('.answer')?.innerText.includes('$from-conversation 整理记录')");
+  await rpc('Page.reload');
+  await wait(350);
+  await until("document.querySelector('.sent-skill')?.textContent==='$from-conversation'");
+  assert.equal(await js("document.querySelector('.user-bubble').textContent"), '整理记录');
+  assert(await js("document.querySelector('#skill-chip').hidden"));
+  console.log('Skill preview, save, picker, keyboard selection and persisted message label passed.');
   assert.deepEqual(errors, []);
   console.log('Browser: reply, summary, report, approvals, navigation, unread and drafts passed.');
 } finally {

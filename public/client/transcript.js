@@ -26,7 +26,7 @@ export function createTranscript({ viewport, messageView, progress, replyActions
     let liveView;
     for (const [position, message] of conversation.messages.entries()) {
       if (message.role === 'user') {
-        messageView.userMessage(message.text, false, message.attachments || [], null, message.quote);
+        messageView.userMessage(message.text, false, message.attachments || [], null, message.quote, message.skillName);
         continue;
       }
       const live = running && message === conversation.messages.at(-1);

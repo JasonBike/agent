@@ -20,6 +20,7 @@ function createRouter({
   serveSharedConversation,
   handleJoke,
   handleRoutines,
+  handleSkills,
   handleChat,
   steerTurn,
   reconnectHistoryTurn,
@@ -54,6 +55,8 @@ function createRouter({
         response.end(JSON.stringify({ error: '请先登录' }));
         return;
       }
+      if (/^\/api\/skills(?:\/|$)/.test(url.pathname))
+        return await handleSkills(request, response, user, url);
       if (/^\/api\/projects(?:\/|$)/.test(url.pathname))
         return await handleProjects(request, response, user, url, historyStore, historyWriter);
       if (/^\/api\/routines(?:\/|$)/.test(url.pathname))
