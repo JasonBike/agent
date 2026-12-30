@@ -28,6 +28,15 @@ async function temp(t) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
+test('a conversation without a thread ID can be saved and bound later', async t => {
+  const db = await openHistoryStore(await temp(t));
+  const chat = { ownerId: 'alice', id: 'new', title: '新对话', createdAt: 1, updatedAt: 1, revision: 1, messages: [] };
+  db.save([chat]);
+  assert.equal(db.get('alice', 'new').threadId, null);
+  db.save([{ ...chat, threadId: 'thread-1', revision: 2 }]);
+  assert.equal(db.get('alice', 'new').threadId, 'thread-1');
+});
+
 test('search, favorites, branching, retained totals and account budgets', async t => {
   const db = await openHistoryStore(await temp(t));
   const original = { ownerId:'alice', id:'x', createdAt:60000, updatedAt:120000, revision:2, title:'标题', threadId:'t',

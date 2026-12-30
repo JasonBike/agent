@@ -70,7 +70,7 @@ export async function openHistoryStore(dataDirectory) {
   const ownedThread = db.prepare('SELECT 1 FROM conversations WHERE owner = ? AND thread = ? LIMIT 1');
 
   function writeConversation(conversation, indexText, recover, projectId) {
-    const { id, threadId, title, createdAt, updatedAt, revision, messages } = conversation;
+    const { id, threadId = null, title, createdAt, updatedAt, revision, messages } = conversation;
     const owner = conversation.ownerId || '';
     if (wasDeleted.get(owner, id)) return;
     const previous = findStats.get(owner, id);
