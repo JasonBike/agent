@@ -82,24 +82,24 @@ export function createComposer({ commands: { openConversation, showWorkspacePage
       localStorage.removeItem(userStorageKey('draft:' + (id || 'new')));
     } catch {}
   }
+  function storeDraft(id, draft) {
+    drafts.set(id, draft);
+    try {
+      localStorage.setItem(userStorageKey('draft:' + (id || 'new')), JSON.stringify(draft));
+    } catch {
+      $('#hint').textContent = '本机存储空间不足，草稿仅保存在本页';
+    }
+  }
   function saveDraft() {
     if (!session.currentUser || (!session.activeConversation && session.activeConversationId)) return;
     const text = inputHistory.draftText();
     if (text || session.draftQuote || session.selectedAttachments.length || skillPicker.selected) {
-      drafts.set(session.activeConversationId, {
+      storeDraft(session.activeConversationId, {
         text,
         attachments: session.selectedAttachments,
         quote: session.draftQuote,
         skill: skillPicker.selected,
       });
-      try {
-        localStorage.setItem(
-          userStorageKey('draft:' + (session.activeConversationId || 'new')),
-          JSON.stringify(drafts.get(session.activeConversationId))
-        );
-      } catch {
-        $('#hint').textContent = '本机存储空间不足，草稿仅保存在本页';
-      }
     } else forgetDraft(session.activeConversationId);
   }
   function restoreDraft() {
@@ -291,6 +291,7 @@ export function createComposer({ commands: { openConversation, showWorkspacePage
     inputHistory,
     skillPicker,
     forgetDraft,
+    storeDraft,
     sentQuote,
     setDraftQuote,
     saveDraft,

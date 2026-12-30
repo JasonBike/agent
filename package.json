@@ -6,6 +6,7 @@
   "scripts": {
     "admin": "node server.js --admin",
     "start": "node server.js",
+    "restart": "node server.js --restart",
     "test": "node --test",
     "test:browser": "node scripts/browser-check.mjs",
     "benchmark": "node scripts/benchmark.mjs"

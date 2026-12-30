@@ -75,8 +75,9 @@ function createTurns({
   rpc,
   limitError,
   transientChats,
+  track,
 }) {
-  const titles = createTitles({ rpc, historyTurns, historyWriter, historyStore, limitError, transientChats });
+  const titles = createTitles({ rpc, historyTurns, historyWriter, historyStore, limitError, transientChats, track });
   function finishHistoryTurn(run, status, error) {
     if (!run) return Promise.resolve();
     if (run.saved) return run.saved;

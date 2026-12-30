@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export async function startFixture() {
+export async function startFixture({ shutdownTimeoutMs } = {}) {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const dir = await mkdtemp(join(tmpdir(), 'bilu-test-'));
   let child;
@@ -43,6 +43,7 @@ export async function startFixture() {
         BIND_HOST: '127.0.0.1',
         PATH: dir,
         CODEX_REGISTRATION_CODE: 'fixture',
+        BILU_SHUTDOWN_TIMEOUT_MS: shutdownTimeoutMs?.toString(),
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
@@ -72,7 +73,7 @@ export async function startFixture() {
         fetch(base + path, { method, headers: { cookie, ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) });
       return { cookie, user, request };
     }
-    return { base, dir, register, close };
+    return { base, dir, register, close, child };
   } catch (error) {
     await close();
     throw error;

@@ -15,6 +15,20 @@ Open http://127.0.0.1:4173/. Node serves the page, assets, APIs, uploads, and li
 
 For a container or a LAN deployment, set `BIND_HOST=0.0.0.0` and set `APP_ORIGIN` to the exact browser-facing origin, including the scheme and a non-default port, for example `http://192.168.1.10:4173`. Publish TCP 4173 for the app. `PORT` overrides the default port when needed. Load these settings into the process environment before running `npm start`.
 
+## Graceful restart
+
+From the running checkout on macOS or Linux, use a second terminal as the same OS user:
+
+    npm run restart
+
+The command asks the local server to drain and waits for the replacement to listen. Existing chats, scheduled runs, approvals, reconnections, progress updates, follow-ups and stop requests remain available. The scheduler stops taking new jobs. New chat turns, jokes and AI skill drafts receive HTTP 503. The browser preserves the draft for manual submission after restart.
+
+The default wait is **30 minutes**. Set `BILU_SHUTDOWN_TIMEOUT_MS` in the server environment before startup to change it (e.g. `14400000` for four hours). When work finishes early, restart begins immediately. At the deadline the service interrupts unfinished work and allows up to 15 more seconds for cleanup. Pending writes and progress snapshots can be recovered on startup. Interrupted turns do not automatically resume.
+
+- `SIGHUP` on the Node server requests the same restart. It re-executes Node with its existing PID, arguments and environment using `process.execve`. The replacement loads the code on disk. Expect a short gap in HTTP service. Use a supervisor stop/start for environment or runtime changes.
+- `SIGTERM` and `SIGINT` (Ctrl+C) drain and exit. A stop overrides a pending restart. Repeated signals do not reset the deadline. When using a supervisor, send the initial stop to the Node process only and allow longer than the grace period plus cleanup before a forced kill. A container-wide kill, machine shutdown or process crash can cut the wait short.
+- The control socket is local to the service account in `.data/run/` (mode 0700). Exclude this runtime directory from backups. There is no HTTP restart endpoint. To upgrade a process predating this feature, wait until it is idle, stop it and run `npm start` once with the updated code. Do not run a second instance over the same data directory.
+
 ## Home and navigation
 
 **首页** starts a fresh draft. The cards prioritize pending work, recent conversations and the latest file. Cards marked **灵感** insert editable suggestions and never send a message. **对话** opens the full-window chat directly. A home draft opens in a new chat. Otherwise the last visited or most recent available conversation resumes. Use the sidebar button for history, **文件** for the library, and the profile initial for **我的空间**. The sun or moon switches the scene. The plain mint theme remains available in preferences.

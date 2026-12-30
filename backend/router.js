@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { branchFrom } from '../workbench.js';
 
 function createRouter({
+  shutdown,
   historyStore,
   historyWriter,
   historyTurns,
@@ -54,6 +55,12 @@ function createRouter({
         response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         response.end(JSON.stringify({ error: '请先登录' }));
         return;
+      }
+      if (request.method === 'POST' && shutdown.status().draining &&
+          ['/api/codex', '/api/jokes', '/api/skills/draft'].includes(url.pathname)) {
+        return response.writeHead(503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '5',
+        }).end(JSON.stringify({ ...shutdown.status(), error: '服务准备重启，暂不接收新任务，请稍后再试。' }));
       }
       if (/^\/api\/skills(?:\/|$)/.test(url.pathname))
         return await handleSkills(request, response, user, url);
@@ -202,6 +209,7 @@ function createRouter({
               return { id, status: row?.status, title: row?.title };
             });
           const snapshot = detailed ? {
+            ...shutdown.status(),
             ...titleUpdates(user.id),
             unread: historyStore.tasks.unread(user.id),
             latest: historyStore.tasks.latest(user.id),

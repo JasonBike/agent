@@ -13,7 +13,7 @@ export function parseTitle(text) {
   return title.trim();
 }
 
-export function createTitles({ rpc, historyTurns, historyWriter, historyStore, limitError, transientChats }) {
+export function createTitles({ rpc, historyTurns, historyWriter, historyStore, limitError, transientChats, track = promise => promise }) {
   const titleGenerator = createEphemeralGenerator(rpc, readTokenUsage, 15000);
   // Keep only IDs for the existing per-account status poll. Resolve current
   // metadata at read time so renames and deletions always take precedence.
@@ -64,7 +64,7 @@ export function createTitles({ rpc, historyTurns, historyWriter, historyStore, l
     if (recent.has(run.key) || locked || customTitle || !run.reply.text.trim()) return;
     const item = { ownerId, id, pending: true };
     recent.set(run.key, item);
-    void generate(run).catch(error => console.error('Could not summarize title:', error.message)).finally(() => {
+    void track(generate(run)).catch(error => console.error('Could not summarize title:', error.message)).finally(() => {
       item.pending = false;
       setTimeout(() => recent.delete(run.key), 60000).unref();
     });

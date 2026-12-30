@@ -19,9 +19,14 @@ import { createRouter } from './backend/router.js';
 import { createSkills } from './backend/skills.js';
 import { createRoutines } from './backend/routines.js';
 import http from 'node:http';
+import { createShutdown } from './backend/shutdown.js';
+import { openRestartControl, requestRestart } from './backend/restart.js';
 
 async function main() {
+  const shutdown = createShutdown();
+  const { track } = shutdown;
   await loadAuthState();
+  const control = await openRestartControl();
   const historyStore = await openHistoryStore(dataDirectory);
   historyStore.interruptStaleJokes();
   const historyWriter = await openHistoryWriter(dataDirectory, historyStore);
@@ -29,6 +34,7 @@ async function main() {
   const nativeQuotes = await supportsQuoteContext();
   const client = createCodexClient({ nativeQuotes });
   const runtime = {
+    track,
     historyStore,
     historyWriter,
     nativeQuotes,
@@ -64,6 +70,7 @@ async function main() {
   const conversations = createConversations(runtime);
   const uploads = createUploads(runtime);
   const route = createRouter({
+    shutdown,
     handleSkills: skills.handleSkills,
     ...runtime,
     ...streams,
@@ -79,27 +86,31 @@ async function main() {
   });
   await client.start(events);
   for (const { owner, id, archived } of historyStore.pendingArchives()) {
-    void conversations.archiveConversation(owner, id, Boolean(archived)).catch((error) => {
+    void track(conversations.archiveConversation(owner, id, Boolean(archived))).catch((error) => {
       console.error('Could not finish pending archive:', error.message);
     });
   }
 
-  const server = http.createServer(route);
-  server.listen(port, bindHost, () => {
-    console.log(`Codex assistant listening on ${bindHost}:${port}`);
-    void routines.start().catch(error => console.error('Could not start scheduled tasks:', error.message));
+  const server = http.createServer((request, response) => {
+    void track(route(request, response), true).catch(error => {
+      console.error('HTTP request failed:', error.message);
+      response.destroy();
+    });
   });
-  const shutdown = () => {
-    routines.stop();
-    server.close();
-    client.close();
-  };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  server.once('error', error => {
+    console.error('AgentWeb server error:', error.message);
+    void client.close().finally(() => process.exit(1));
+  });
+  server.listen(port, bindHost, () => {
+    shutdown.install({ server, client, routines, historyWriter, historyStore, control });
+    console.log(`Codex assistant listening on ${bindHost}:${port}`);
+    void track(routines.start()).catch(error => console.error('Could not start scheduled tasks:', error.message));
+  });
 }
 
-const command = process.argv[2] === '--admin' ? manageAdmin(process.argv[3], process.argv[4]) : main();
+const command = process.argv[2] === '--admin' ? manageAdmin(process.argv[3], process.argv[4])
+  : process.argv[2] === '--restart' ? requestRestart() : main();
 command.catch((error) => {
   console.error(error.message);
-  process.exitCode = 1;
+  process.exit(1);
 });

@@ -1,6 +1,7 @@
 import { replyPreview } from './reply-preview.js';
 import { session, pendingStarts, userStorageKey } from './state.js';
 import { setChatTitle, $ } from './dom.js';
+import { showHistoryMessage } from './save-queue.js';
 import { notifyCat } from '../tools.js';
 import { setBackgroundPose } from '../bilu.js';
 
@@ -14,6 +15,42 @@ export function createNotifications({ commands: { openConversation, updateNotes,
   const desktopAlerts = new Set();
   let statusTimer, statusRequest, hiddenReply, lastFinished, initialized = false;
   const alerts = $('#task-alerts');
+  const drainNotice = $('#drain-notice');
+  const drainText = $('span', drainNotice);
+  let drainError;
+
+  function updateDrain(draining, deadline) {
+    let text = '';
+    if (draining) {
+      text = '服务准备重启，暂停新任务';
+      if (Number.isFinite(deadline) && deadline > Date.now()) {
+        const time = new Date(deadline).toLocaleTimeString('zh-CN', { hour12: false });
+        text += ' · 最晚等到 ' + time;
+      }
+    } else if (drainError) {
+      const hint = $('#hint');
+      if (hint.textContent === drainError) {
+        hint.textContent = '';
+        hint.classList.remove('error');
+      }
+      drainError = null;
+    }
+    drainNotice.hidden = !draining;
+    if (drainText.textContent !== text) drainText.textContent = text;
+  }
+
+  function markDraining(deadline) {
+    if (drainNotice.hidden) {
+      // A rejected POST may arrive before the first draining status poll.
+      updateDrain(true, deadline);
+      cancelStatus();
+    }
+  }
+
+  function showDrainError(error = '服务准备重启，暂不接收新任务，请稍后再试。') {
+    drainError = error;
+    showHistoryMessage(error);
+  }
   const taskNotice = (...args) => {
     if ($('#desk-tasks').hidden) notifyCat(...args);
   };
@@ -164,7 +201,8 @@ export function createNotifications({ commands: { openConversation, updateNotes,
   function scheduleReplyStatus() {
     clearTimeout(statusTimer);
     if (!session.currentUser) return;
-    const busy = pendingTitles || session.backgroundReplies.size || session.activeReply || !$('#desk-tasks').hidden;
+    const busy = !drainNotice.hidden || pendingTitles || session.backgroundReplies.size ||
+      session.activeReply || !$('#desk-tasks').hidden;
     statusTimer = setTimeout(refreshReplyStatus, busy ? 2500 : 15000);
   }
 
@@ -179,6 +217,7 @@ export function createNotifications({ commands: { openConversation, updateNotes,
       if (!response.ok) return;
       const data = await response.json();
       if (request.signal.aborted) return;
+      updateDrain(data.draining, data.drainDeadline);
       pendingTitles = data.pendingTitles;
       let renamed = false;
       for (const { id, title } of data.titles || []) {
@@ -282,6 +321,7 @@ export function createNotifications({ commands: { openConversation, updateNotes,
   });
 
   function clearNotifications() {
+    updateDrain(false);
     for (const close of desktopAlerts) close();
     notifyCat();
     unread.clear();
@@ -302,6 +342,8 @@ export function createNotifications({ commands: { openConversation, updateNotes,
     scheduleReplyStatus();
   }
   return {
+    get draining() { return !drainNotice.hidden; },
+    markDraining, showDrainError,
     newReplyLabel, updateUnread, readThrough, updateAlerts, updateHistoryStatus, cancelStatus, scheduleReplyStatus,
     replyCompleted, unread, live, refreshReplyStatus, clearNotifications, refreshTasks: () => updateTasks(true),
   };

@@ -63,6 +63,9 @@ function createCodexClient({ nativeQuotes, launch = spawn }) {
     const child = (processHandle = launch('codex', ['app-server', '--listen', 'stdio://'], {
       cwd: root,
       env: process.env,
+      // A terminal Ctrl-C must reach the Node drain handler first. The child
+      // still uses our stdio pipes and is explicitly stopped at finalization.
+      detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'inherit'],
     }));
     child.stdin.on('error', (error) => {
@@ -111,9 +114,25 @@ function createCodexClient({ nativeQuotes, launch = spawn }) {
       return request(method, params, timeoutMs);
     },
     writeRpc,
-    close() {
+    async close() {
       stopped = true;
-      processHandle?.kill('SIGTERM');
+      const child = processHandle;
+      if (!child) return;
+      await new Promise(resolve => {
+        const timer = setTimeout(() => {
+          if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL');
+          // A descendant may still hold a pipe after the app-server exits.
+          child.stdout.destroy();
+          child.stdin.destroy();
+          disconnect(child, new Error('Codex app-server shutdown timed out'));
+          resolve();
+        }, 3000);
+        child.once('close', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        child.kill('SIGTERM');
+      });
     },
   };
 }

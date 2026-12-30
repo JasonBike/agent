@@ -46,10 +46,17 @@ export function createReplies({
       return;
     }
     if (session.activeReply) return steerCurrentTurn(text);
+    const draftText = text;
     text = text.trim();
     if (!text && session.selectedAttachments.length) text = '请查看附件并帮助我处理。';
     if (!text || pendingSteers.has(session.activeConversationId) || navigationBlocked() || !session.currentUser)
       return;
+    if (notifications.draining) {
+      composer.saveDraft();
+      notifications.showDrainError();
+      return;
+    }
+    const startPage = session.activeConversation ? null : $('#app').dataset.page;
     notifications.updateUnread(session.activeConversationId);
     const quote = session.draftQuote;
     const skill = composer.skillPicker.selected;
@@ -104,7 +111,7 @@ export function createReplies({
     const view = progress.assistantMessage(record);
     input.focus({ preventScroll: true });
     viewport.showSentQuestion(question);
-    view.submitting = true;
+    view.submission = { draftText, startPage };
     view.skill = skill;
     await followReply(view, () => stream.runCodex(view, text, attachments, quote));
   }
@@ -184,6 +191,7 @@ export function createReplies({
   async function followReply(view, openConnection) {
     const { record } = view;
     const conversation = session.activeConversation;
+    const owner = session.currentUser;
     session.activeReply = view;
     notifications.scheduleReplyStatus();
     view.conversation = conversation;
@@ -208,38 +216,71 @@ export function createReplies({
       const response = await opening.finally(() => {
         if (pendingStarts.get(conversation.id) === opening) pendingStarts.delete(conversation.id);
       });
-      view.connected = true;
-      if (session.activeReply !== view) {
-        view.controller.abort();
-        return;
-      }
-      if (!response.ok && view.submitting) {
-        const { error } = await response.json().catch(() => ({ error: '发送失败，请重试。' }));
-        if (session.activeReply !== view) return;
+      if (!response.ok && view.submission) {
+        const { error, draining, drainDeadline } = await response.json().catch(() => ({ error: '发送失败，请重试。' }));
+        if (session.currentUser !== owner) return;
+        const restarting = response.status === 503 && draining === true;
+        const { startPage, draftText } = view.submission;
         const sent = conversation.messages.at(-2);
+        if (restarting) {
+          notifications.markDraining(drainDeadline);
+          if (startPage) {
+            session.conversations = session.conversations.filter(item => item.id !== conversation.id);
+            session.backgroundReplies.delete(conversation.id);
+            history.renderHistory();
+          }
+        }
+        if (session.activeReply !== view) {
+          if (!restarting) return;
+          // The user switched chats before admission. Restore only this draft,
+          // never a newer edit or the contents of an unrelated composer.
+          const id = startPage ? null : conversation.id;
+          if (!record.action && !drafts.has(id) && !pendingStarts.has(id)) {
+            const draft = { text: draftText, quote: sent.quote, attachments: sent.attachments, skill: view.skill };
+            composer.storeDraft(id, drafts.get(conversation.id) || draft);
+            if (id === session.activeConversationId && !session.activeReply && !input.value) composer.restoreDraft();
+          }
+          if (startPage) composer.forgetDraft(conversation.id);
+          return;
+        }
         conversation.messages.splice(-2);
         releaseReply(view);
-        if (!conversation.messages.length) {
+        if (startPage) {
           session.activeConversation = null;
           session.activeConversationId = null;
           rememberSelection();
-          navigate(chatPath(null), true);
+          navigate(chatPath(null, null, startPage === 'chat'), true);
           setChatTitle();
+          composer.forgetDraft(conversation.id);
         }
         transcript.renderTranscript(session.activeConversation, true);
-        if (!input.value && !session.draftQuote && !session.selectedAttachments.length && !record.action) {
+        if (startPage === 'chat') setWelcome(false);
+        if (!input.value && !session.draftQuote && !session.selectedAttachments.length &&
+            !composer.skillPicker.selected && !record.action) {
           composer.skillPicker.restore(view.skill);
           composer.setDraftQuote(sent.quote);
-          input.value = sent.text;
+          input.value = restarting ? draftText : sent.text;
           session.selectedAttachments = sent.attachments;
           composer.renderAttachmentList();
           input.dispatchEvent(new Event('input'));
+        }
+        // The server rejected admission before writing a turn. Keep the local
+        // transcript and draft intact and never re-open or replay the request.
+        if (restarting) {
+          if (startPage) composer.saveDraft();
+          notifications.showDrainError(error);
+          return;
         }
         if (response.status !== 429 && session.activeConversation)
           await openConversation(conversation.id, { focus: false });
         if (view.skill) showHistoryMessage(error);
         else showHistoryAction(error, true);
         void history.loadHistoryPage();
+        return;
+      }
+      view.connected = true;
+      if (session.activeReply !== view) {
+        view.controller.abort();
         return;
       }
       refreshHistory = await readWithReconnect(

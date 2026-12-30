@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
+import { readEvents } from '../public/client/event-stream.js';
 import { startFixture } from './fixture.mjs';
 const binary =
   process.env.CHROME_BIN ||
@@ -415,6 +416,33 @@ try {
   await js("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))");
   assert(await js("document.querySelector('#cat-note').hidden && deliveries.length===1"));
   console.log('Completion toasts, focus, auto-dismissal and optional desktop alerts passed.');
+  if (typeof process.execve === 'function' && process.platform !== 'win32') {
+    // Keep one approval open across a real restart while another account writes.
+    const { request } = await app.register('holder');
+    const pending = await request('/api/codex', { conversationId: 'held', prompt: 'confirm', revision: 0 });
+    const stream = readEvents(pending.body);
+    let requestId;
+    while (!requestId) {
+      const { value, done } = await stream.next();
+      assert.ok(!done);
+      if (value.type === 'approval') requestId = value.requestId;
+    }
+    const chat = await js('location.href');
+    const draft = '  等待重启后手动发送  ';
+    app.child.kill('SIGHUP');
+    await until("(async()=> (await (await fetch('/api/codex/runs?details=1')).json()).draining)()");
+    await send(draft);
+    await until("!document.querySelector('#drain-notice').hidden && document.querySelector('#hint').textContent.includes('暂不接收')");
+    assert.equal(await js("document.querySelector('#input').value"), draft);
+    assert.equal((await request('/api/approval', { requestId, decision: 'submit', values: ['乙'] })).status, 200);
+    assert.equal((await Array.fromAsync(stream)).at(-1).report.status, 'completed');
+    await until("document.querySelector('#drain-notice').hidden && !document.querySelector('#hint').textContent");
+    assert.equal(await js('location.href'), chat);
+    assert.equal(await js("document.querySelector('#input').value"), draft);
+    await js("document.querySelector('#form').requestSubmit()");
+    await until("document.querySelector('#messages').innerText.includes('已收到 等待重启后手动发送')");
+    console.log('Graceful restart, draft retention and manual resubmission passed.');
+  }
   assert.deepEqual(errors, []);
   console.log('Browser: reply, summary, report, approvals, navigation, unread and drafts passed.');
 } finally {

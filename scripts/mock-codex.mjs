@@ -106,6 +106,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       const messages = JSON.parse(prompt);
       const title = messages.at(-1)?.text === '已收到 hello' ? '首次问候与回应' : '测试会话摘要';
       setTimeout(() => finish(JSON.stringify({ title })), 120);
+    } else if (prompt === 'wait-for-interrupt') {
+      // Simulate a streaming turn with no completion until turn/interrupt.
+      emit('item/agentMessage/delta', { itemId: 'answer', delta: '已生成的部分' });
     } else if (prompt === 'confirm') {
       const key = randomUUID();
       approvals.set(key, (answer) => finish(answer.answers?.mode?.answers[0] || 'skipped'));

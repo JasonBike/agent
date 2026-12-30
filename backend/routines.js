@@ -3,7 +3,7 @@ import { readJson } from './http.js';
 
 const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' };
 
-export function createRoutines({ historyStore, historyWriter, runScheduledChat, users = getUsers }) {
+export function createRoutines({ historyStore, historyWriter, runScheduledChat, users = getUsers, track = promise => promise }) {
   const store = historyStore.routines;
   let timer, polling = false, active = false;
 
@@ -60,7 +60,7 @@ export function createRoutines({ historyStore, historyWriter, runScheduledChat, 
           await historyWriter.enqueue(() => store.settle(job, 'interrupted', '服务已停止。'));
           break;
         }
-        void execute(job).catch(logFailure);
+        void track(execute(job)).catch(logFailure);
       }
     } catch (error) {
       logFailure(error);
@@ -74,7 +74,7 @@ export function createRoutines({ historyStore, historyWriter, runScheduledChat, 
     active = true;
     await historyWriter.enqueue(() => store.recover());
     if (!active) return;
-    timer = setInterval(poll, 5000);
+    timer = setInterval(() => track(poll()), 5000);
     timer.unref();
     await poll();
   }

@@ -101,6 +101,26 @@
 #reply-share-preview { max-height: min(140px, 19dvh); }
 #reply-share { width: min(400px, 92vw); }
 #cat-note { top: var(--nav-height); }
+#drain-notice {
+  position: fixed;
+  z-index: 4;
+  top: var(--nav-height);
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 11px;
+  border-radius: 0 0 11px 11px;
+  color: var(--accent-ink);
+  background: var(--wash);
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 
 /* The same input and transcript are used on the landing page and in a thread. */
 [data-page="home"] .workarea {

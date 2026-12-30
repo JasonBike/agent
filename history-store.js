@@ -157,6 +157,7 @@ export async function openHistoryStore(dataDirectory) {
   }
 
   return {
+    close: () => db.close(),
     tasks, desk, routines,
     ...analytics,
     ...library,
