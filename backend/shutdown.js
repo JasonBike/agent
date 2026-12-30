@@ -1,4 +1,4 @@
-const defaultWait = 30 * 60 * 1000;
+const defaultWait = 10 * 60 * 1000;
 const finalizationMs = 15000;
 
 export function shutdownTimeout(value = process.env.BILU_SHUTDOWN_TIMEOUT_MS) {

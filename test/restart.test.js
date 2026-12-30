@@ -12,8 +12,8 @@ import { shutdownTimeout } from '../backend/shutdown.js';
 const exec = promisify(execFile);
 const supportsRestart = typeof process.execve === 'function' && process.platform !== 'win32';
 
-test('grace defaults to 30 minutes and rejects invalid and overflowing timer values', () => {
-  assert.equal(shutdownTimeout(''), 1_800_000);
+test('grace defaults to 10 minutes and rejects invalid and overflowing timer values', () => {
+  assert.equal(shutdownTimeout(''), 600_000);
   assert.equal(shutdownTimeout('600'), 600);
   for (const time of ['0', '-1', '1.5', '2147483648', '2h']) assert.throws(() => shutdownTimeout(time));
 });

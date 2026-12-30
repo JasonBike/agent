@@ -30,7 +30,7 @@ async function setup(t, shutdownTimeoutMs) {
       const status = await runs();
       if (status.draining) {
         assert.equal(status.draining, true);
-        const started = status.drainDeadline - (shutdownTimeoutMs ?? 1_800_000);
+        const started = status.drainDeadline - (shutdownTimeoutMs ?? 600_000);
         assert.ok(Number.isSafeInteger(status.drainDeadline) && started >= before && started <= Date.now());
         return status;
       }
