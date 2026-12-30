@@ -6,15 +6,25 @@ const note = $('#cat-note');
 let noteTimer;
 const warned = new Set();
 
-export function notifyCat(message, click, pose = 'happy') {
+export function notifyCat(message, click, pose = 'happy', { reply } = {}) {
   clearTimeout(noteTimer);
+  note.classList.toggle('reply-notice', Boolean(reply));
   note.hidden = !message;
   note.querySelector('bilu-cat').dataset.pose = pose;
   const text = $('#cat-note-text');
-  text.textContent = message || '';
+  if (reply) {
+    const heading = document.createElement('strong');
+    heading.dataset.replyId = reply.id;
+    heading.textContent = reply.title;
+    const status = document.createElement('small');
+    status.textContent = message;
+    const preview = document.createElement('span');
+    preview.textContent = reply.preview;
+    text.replaceChildren(heading, status, preview);
+  } else text.textContent = message || '';
   text.onclick = () => { notifyCat(); click?.(); };
   note.lastElementChild.onclick = () => notifyCat();
-  if (message) noteTimer = setTimeout(() => notifyCat(), 10000);
+  if (message) noteTimer = setTimeout(() => notifyCat(), reply ? 4000 : 10000);
 }
 
 export function updateMeter(conversation, busy) {

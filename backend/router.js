@@ -68,6 +68,12 @@ function createRouter({
         return response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
           .end(JSON.stringify(page));
       }
+      if (request.method === 'GET' && url.pathname === '/api/tasks/preview') {
+        const result = historyStore.tasks.preview(user.id, url.searchParams.get('id'), Number(url.searchParams.get('revision')));
+        return response.writeHead(result ? 200 : 404, {
+          'Content-Type': 'application/json', 'Cache-Control': 'private, no-store',
+        }).end(JSON.stringify(result));
+      }
       if (request.method === 'POST' && url.pathname === '/api/tasks/read') {
         const { id, revision } = await readJson(request);
         await historyWriter.enqueue(() => historyStore.tasks.read(user.id, id, revision));

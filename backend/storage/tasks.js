@@ -1,3 +1,5 @@
+import { replyPreview } from '../../public/client/reply-preview.js';
+
 // A compact entry per finished turn. No prompt, answer, reasoning text or file body
 // is copied here. Appending supplements can move the assistant's final position.
 export function createTaskStore(db) {
@@ -27,6 +29,10 @@ export function createTaskStore(db) {
     ' ORDER BY t.finished DESC,t.conversation DESC,t.position DESC LIMIT 1');
   const unread = db.prepare(`SELECT c.id,coalesce(p.title,c.title) AS title,max(t.revision) AS revision`
     + join + ' AND t.unread=1 GROUP BY t.conversation ORDER BY max(t.finished) DESC');
+  // Only resolve the specific unread answer when a new notification is needed.
+  // The frequent status poll never reads a transcript.
+  const preview = db.prepare(`SELECT substr(json_extract(c.messages,'$[' || t.position || '].text'),1,4096) AS text`
+    + join + " AND c.id=? AND t.revision=? AND t.unread=1 AND t.status='completed'");
   const ack = db.prepare(`UPDATE task_log SET unread=0
     WHERE owner=? AND conversation=(SELECT row_id FROM conversations WHERE owner=? AND id=?)
     AND unread=1 AND revision<=?`);
@@ -59,6 +65,11 @@ export function createTaskStore(db) {
       return row ? row.conversation + ':' + row.revision : '';
     },
     unread: (owner) => unread.all(owner),
+    preview(owner, id, revision) {
+      if (!id || !Number.isSafeInteger(revision) || revision < 1) throw new Error('无效的回复位置');
+      const row = preview.get(owner, id, revision);
+      return row ? { preview: replyPreview(row.text) } : null;
+    },
     read(owner, id, revision) {
       if (typeof id !== 'string' || !Number.isSafeInteger(revision) || revision < 1)
         throw new Error('无效的已读位置');

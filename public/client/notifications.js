@@ -1,3 +1,4 @@
+import { replyPreview } from './reply-preview.js';
 import { session, pendingStarts, userStorageKey } from './state.js';
 import { setChatTitle, $ } from './dom.js';
 import { notifyCat } from '../tools.js';
@@ -10,6 +11,7 @@ export function createNotifications({ commands: { openConversation, updateNotes,
   const newReplyLabel = '有新消息';
   const acknowledged = new Map();
   let pendingTitles = false;
+  const desktopAlerts = new Set();
   let statusTimer, statusRequest, hiddenReply, lastFinished, initialized = false;
   const alerts = $('#task-alerts');
   const taskNotice = (...args) => {
@@ -23,7 +25,7 @@ export function createNotifications({ commands: { openConversation, updateNotes,
     alerts.hidden = !canNotify();
     const on = optedIn();
     alerts.setAttribute('aria-pressed', String(on));
-    alerts.lastChild.textContent = on ? '已开启完成通知' : '开启完成通知';
+    alerts.lastChild.textContent = on ? '已开启桌面通知' : '开启桌面通知';
   }
   alerts.onclick = async () => {
     const owner = session.currentUser;
@@ -88,27 +90,75 @@ export function createNotifications({ commands: { openConversation, updateNotes,
     });
   }
 
-  function notifyReply(id, title) {
-    const fresh = unread.get(id) !== newReplyLabel;
+  function replyDetails(id, title, preview) {
+    return { id, title: title?.replace(/\s+/g, ' ').trim() || '新对话', preview: preview || '点击查看完整回复' };
+  }
+
+  function showReplyToast(reply) {
+    notifyCat('有新消息', () => openConversation(reply.id, { latest: true }), 'happy', { reply });
+  }
+
+  async function notifyReply(id, title, revision, preview) {
+    if (revision && (acknowledged.get(id) || 0) >= revision) return;
+    if (revision) revisions.set(id, revision);
     updateUnread(id, newReplyLabel);
-    if (document.hidden) {
-      hiddenReply = { id, title };
-      if (fresh && optedIn()) {
-        try {
-          const owner = session.currentUser;
-          const notice = new Notification('比鲁已完成任务', { body: '回到比鲁查看新回复', tag: 'bilu-' + id });
-          notice.onclick = () => {
-            if (session.currentUser !== owner) return;
-            window.focus();
-            openConversation(id, { latest: true });
-          };
-        } catch { /* The in-page indicator works on browsers without desktop alerts. */ }
-      }
+    const owner = session.currentUser;
+    if (preview === undefined && revision) {
+      try {
+        const query = new URLSearchParams({ id, revision });
+        const response = await fetch('/api/tasks/preview?' + query, { cache: 'no-store', signal: AbortSignal.timeout(2500) });
+        if (response.ok) preview = (await response.json()).preview;
+      } catch { /* Still show the title if the preview request fails. */ }
+      if (owner !== session.currentUser || revisions.get(id) !== revision || unread.get(id) !== newReplyLabel) return;
+    }
+    const reply = replyDetails(id, title, preview);
+    if (!document.hidden) return showReplyToast(reply);
+
+    hiddenReply = reply;
+    if (!optedIn()) return;
+    try {
+      const notice = new Notification(reply.title, {
+        body: reply.preview, tag: 'bilu-' + owner.id + '-' + id, requireInteraction: false,
+      });
+      const close = () => {
+        if (desktopAlerts.delete(close)) notice.close();
+        clearTimeout(timer);
+      };
+      const timer = setTimeout(close, 5000);
+      desktopAlerts.add(close);
+      notice.onclose = () => {
+        clearTimeout(timer);
+        desktopAlerts.delete(close);
+      };
+      notice.onshow = () => {
+        if (hiddenReply === reply) hiddenReply = null;
+      };
+      notice.onclick = () => {
+        close();
+        if (session.currentUser !== owner) return;
+        window.focus();
+        openConversation(id, { latest: true });
+      };
+    } catch { /* Fall back to the in-page toast when the user returns. */ }
+  }
+
+  function replyCompleted(conversation, revision, viewport) {
+    const { id, title } = conversation;
+    const preview = replyPreview(conversation.messages.at(-1)?.text);
+    if (document.hidden || $('#app').dataset.page !== 'chat' || !$('#chat-scroll').clientHeight) {
+      void notifyReply(id, title, revision, preview);
       return;
     }
-    taskNotice(`「${(title || '对话').slice(0, 16)}」有新消息，点击查看`, () =>
-      openConversation(id, { latest: true })
-    );
+    // Showing a toast is independent of reading the answer. Never scroll a
+    // reader away from an earlier message or focus the input on completion.
+    const following = viewport.isFollowing();
+    if (following) readThrough(id, revision);
+    else {
+      revisions.set(id, revision);
+      updateUnread(id, newReplyLabel);
+    }
+    notifyCat('已回复', following ? null : () => viewport.jumpToAnswer(true), 'happy',
+      { reply: replyDetails(id, title, preview) });
   }
 
   function scheduleReplyStatus() {
@@ -132,6 +182,10 @@ export function createNotifications({ commands: { openConversation, updateNotes,
       pendingTitles = data.pendingTitles;
       let renamed = false;
       for (const { id, title } of data.titles || []) {
+        // A first-turn summary may arrive while the provisional title is on screen.
+        const heading = $('#cat-note-text strong');
+        if (heading?.dataset.replyId === id && heading.textContent !== title) heading.textContent = title;
+        if (hiddenReply?.id === id) hiddenReply.title = title;
         const active = session.activeConversation;
         if (active?.id === id && !active.customTitle && active.title !== title) {
           active.title = title;
@@ -160,7 +214,8 @@ export function createNotifications({ commands: { openConversation, updateNotes,
         if (next.has(id) || !session.backgroundReplies.has(id) || id === activeId) continue;
         finished = true;
         if (status === 'completed') {
-          if (!data.unread || data.unread.some(item => item.id === id)) notifyReply(id, title);
+          // The detailed response below has the saved revision for deduplication.
+          if (!data.unread) void notifyReply(id, title);
           continue;
         }
         const label = { interrupted: '已停止', error: '失败' }[status];
@@ -173,6 +228,7 @@ export function createNotifications({ commands: { openConversation, updateNotes,
         if (status === '待确认' && session.backgroundReplies.get(id) !== status)
           taskNotice('后台对话需要你确认', () => openConversation(id), 'waiting');
       }
+      const watched = session.backgroundReplies;
       session.backgroundReplies = next;
       if (data.unread) {
         const pending = new Set();
@@ -181,9 +237,9 @@ export function createNotifications({ commands: { openConversation, updateNotes,
           if ((acknowledged.get(id) || 0) >= revision) continue;
           pending.add(id);
           if (id === activeId && session.activeReply) continue;
-          if (initialized && (revisions.get(id) || 0) < revision && unread.get(id) !== newReplyLabel) {
+          if ((initialized || watched.has(id)) && (revisions.get(id) || 0) < revision) {
             finished = true;
-            notifyReply(id, item.title);
+            void notifyReply(id, item.title, revision);
           }
           revisions.set(id, revision);
           unread.set(id, newReplyLabel);
@@ -214,17 +270,20 @@ export function createNotifications({ commands: { openConversation, updateNotes,
     if (document.hidden || !session.currentUser) return;
     const scroll = $('#chat-scroll');
     const active = session.activeConversation;
+    for (const close of desktopAlerts) close();
+    if (hiddenReply) {
+      const reply = hiddenReply;
+      hiddenReply = null;
+      if (unread.get(reply.id) === newReplyLabel) showReplyToast(reply);
+    }
     if (active && !session.activeReply && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 2)
       readThrough(active.id, active.revision);
-    if (hiddenReply) {
-      const { id, title } = hiddenReply;
-      hiddenReply = null;
-      if (unread.get(id) === newReplyLabel) notifyReply(id, title);
-    }
     void refreshReplyStatus();
   });
 
   function clearNotifications() {
+    for (const close of desktopAlerts) close();
+    notifyCat();
     unread.clear();
     live.clear();
     revisions.clear();
@@ -244,6 +303,6 @@ export function createNotifications({ commands: { openConversation, updateNotes,
   }
   return {
     newReplyLabel, updateUnread, readThrough, updateAlerts, updateHistoryStatus, cancelStatus, scheduleReplyStatus,
-    notifyReply, unread, live, refreshReplyStatus, clearNotifications, refreshTasks: () => updateTasks(true),
+    replyCompleted, unread, live, refreshReplyStatus, clearNotifications, refreshTasks: () => updateTasks(true),
   };
 }

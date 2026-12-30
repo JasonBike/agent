@@ -14,6 +14,17 @@
 #ask-selection { padding: 6px 14px; font-weight: 600; }
 #cat-note { display: flex; align-items: center; gap: 8px; top: 65px; right: 18px; max-width: min(340px, 92vw); padding: 6px 8px 6px 12px; animation: appear .2s ease; }
 #cat-note bilu-cat, #cat-note img { flex: none; height: 42px; width: 42px; }
+#cat-note.reply-notice { width: min(352px, 92vw); gap: 9px; padding: 10px 7px 10px 12px; }
+#cat-note.reply-notice :is(bilu-cat, img) { width: 34px; height: 34px; }
+#cat-note.reply-notice #cat-note-text {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; min-width: 0; flex: 1; align-items: center;
+}
+#cat-note-text strong { color: var(--ink); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#cat-note-text small { font-size: 11px; font-weight: 500; }
+#cat-note-text span {
+  grid-column: 1/-1; color: var(--secondary); font-size: 13px; line-height: 1.5;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
 #cat-note-text { text-align: left; overflow-wrap: anywhere; }
 #context-meter {
   --ring: var(--accent); flex: none; width: 34px; height: 34px; border-radius: 50%;

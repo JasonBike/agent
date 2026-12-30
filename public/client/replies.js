@@ -293,11 +293,7 @@ export function createReplies({
       return;
     }
     const completed = !refreshHistory && record.status === 'completed' && view.savedRevision !== undefined;
-    if (completed && (!workspaceView.hidden || document.hidden || !$('#chat-scroll').clientHeight))
-      notifications.notifyReply(conversation.id, conversation.title);
-    else if (completed && !viewport.isFollowing())
-      notifications.updateUnread(conversation.id, notifications.newReplyLabel);
-    else if (completed) notifications.readThrough(conversation.id, view.savedRevision);
+    if (completed) notifications.replyCompleted(conversation, view.savedRevision, viewport);
     viewport.signalNewContent(completed);
     void notifications.refreshReplyStatus();
     if (!$('#desk-tasks').hidden) notifications.refreshTasks();

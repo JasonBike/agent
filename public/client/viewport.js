@@ -100,7 +100,7 @@ export function createViewport({ notifications }) {
       if (!contentBelowViewport()) {
         followingLatest = true;
         newContent.hidden = true;
-        if (workspaceView.hidden && !document.hidden) notifications.readThrough(session.activeConversationId, session.activeConversation?.revision);
+        if (!session.activeReply && workspaceView.hidden && !document.hidden) notifications.readThrough(session.activeConversationId, session.activeConversation?.revision);
       } else if (scroll.scrollTop < lastScrollTop) {
         followingLatest = false;
       }

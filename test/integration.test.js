@@ -114,6 +114,11 @@ test('first answer updates the private title and search without overriding manua
   assert.equal(chat.title, '首次问候与回应');
   assert.equal(chat.customTitle, 0);
   assert.equal(chat.messages.length, 2);
+  const preview = '/api/tasks/preview?id=auto&revision=' + chat.revision;
+  assert.equal((await other(preview)).status, 404);
+  assert.deepEqual(await (await request(preview)).json(), { preview: '已收到 hello' });
+  assert.ok((await request('/api/tasks/read', { id: 'auto', revision: chat.revision })).ok);
+  assert.equal((await request(preview)).status, 404);
   assert.equal((await get('manual')).title, '保留手写标题');
   const search = await (await request('/api/conversations?q=首次问候')).json();
   assert.deepEqual(search.conversations.map(c => c.id), ['auto']);

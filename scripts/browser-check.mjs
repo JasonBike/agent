@@ -172,12 +172,22 @@ try {
   };
   await send('hello');
   await finish();
+  const toastVisible = "document.querySelector('#cat-note.reply-notice')?.offsetHeight > 0";
+  await until(toastVisible);
+  const toast = async () => js("Array.from(document.querySelectorAll('#cat-note-text > *'), el => el.textContent)");
+  const [firstTitle, firstStatus, firstSentence] = await toast();
+  assert.ok(['hello', '首次问候与回应'].includes(firstTitle));
+  assert.deepEqual([firstStatus, firstSentence], ['已回复', '已收到 hello']);
+  assert(await js("document.activeElement===document.querySelector('#input') && !document.querySelector('dialog[open]')"));
   await checkFullChat();
   assert.equal(await js("document.querySelector('.answer').innerText.trim()"), '已收到 hello');
   const chatUrl = await js('location.href');
   assert.ok(new URL(chatUrl).searchParams.get('conversation'));
   await until("document.querySelector('#chat-title').textContent==='首次问候与回应' && document.querySelector('#history').textContent.includes('首次问候与回应')");
   assert.equal(await js('document.title'), '首次问候与回应 · 比鲁');
+  assert.deepEqual(await toast(), ['首次问候与回应', '已回复', '已收到 hello']);
+  await until("document.querySelector('#cat-note').hidden");
+  assert(await js("document.activeElement===document.querySelector('#input') && !document.querySelector('#open-sidebar').classList.contains('has-reply')"));
   // Capture only this test page's copy requests without touching the OS clipboard.
   await js("Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}});true");
   await click('.message.user [aria-label^=复制消息链接]');
@@ -207,6 +217,7 @@ try {
   await until("!document.querySelector('#stop').disabled");
   await click('#new-chat');
   await until("document.querySelector('#cat-note-text').innerText.includes('有新消息')");
+  assert.deepEqual(await toast(), ['首次问候与回应', '有新消息', '已收到 slow example']);
   await click('#cat-note-text');
   await until("document.querySelectorAll('.answer').length===3");
   const key = async (key) => {
@@ -375,6 +386,35 @@ try {
   assert.equal(await js("document.querySelector('.user-bubble').textContent"), '整理记录');
   assert(await js("document.querySelector('#skill-chip').hidden"));
   console.log('Skill preview, save, picker, keyboard selection and persisted message label passed.');
+  await until("document.title==='测试会话摘要 · 比鲁'");
+  // A task finishing while the task list is visible still gets a non-modal toast.
+  await send('slow test task。后续内容不要展示。');
+  await until("!document.querySelector('#stop').disabled");
+  await click('#sea-tasks');
+  await until(toastVisible);
+  assert.deepEqual(await toast(), ['测试会话摘要', '有新消息', '已收到 slow test task。']);
+  assert(await js("location.search==='?view=tasks' && !document.querySelector('dialog[open]')"));
+  await click('#cat-note-text');
+  await until("document.querySelector('#app').dataset.page==='chat' && document.querySelectorAll('.answer').length===2");
+  // Simulate notification permission inside this isolated page, without generating OS alerts.
+  await js(`window.deliveries = [];
+    window.Notification = class {
+      static permission = 'granted';
+      static requestPermission = async () => 'granted';
+      constructor(title, options) { this.title = title; this.options = options; deliveries.push(this); queueMicrotask(() => this.onshow?.()); }
+      close() { this.closed = true; this.onclose?.(); }
+    };
+    Object.defineProperty(document,'hidden',{configurable:true,value:true}); true`);
+  await click('#task-alerts');
+  await send('hidden tab! private follow-up.');
+  await until('deliveries.length===1');
+  assert.equal(await js('deliveries[0].options.requireInteraction'), false);
+  assert.equal(await js('deliveries[0].title'), '测试会话摘要');
+  assert.equal(await js('deliveries[0].options.body'), '已收到 hidden tab!');
+  await until('deliveries[0].closed');
+  await js("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))");
+  assert(await js("document.querySelector('#cat-note').hidden && deliveries.length===1"));
+  console.log('Completion toasts, focus, auto-dismissal and optional desktop alerts passed.');
   assert.deepEqual(errors, []);
   console.log('Browser: reply, summary, report, approvals, navigation, unread and drafts passed.');
 } finally {

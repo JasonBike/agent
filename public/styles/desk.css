@@ -112,8 +112,8 @@
 #tasks-start { color:var(--accent-ink); background:var(--wash); border-color:transparent; }
 
 
-/* The task list itself is the notification on this screen. */
-[data-page="workspace"]:has(#desk-tasks:not([hidden])) #cat-note { display:none; }
+/* Completed replies also get a brief toast on the task list. */
+[data-page="workspace"]:has(#desk-tasks:not([hidden])) #cat-note:not(.reply-notice) { display:none; }
 @container (max-width: 380px) {
   .tasks-intro > div { flex-basis:100%; }
   #task-alerts { margin-left:auto; }
