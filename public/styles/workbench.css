@@ -42,8 +42,7 @@
 #context-card > button { padding: 9px; border-radius: 10px; background: var(--tint); color: var(--accent-ink); width: 100%; margin: 3px 0; }
 #context-card > button:hover { background: var(--wash); }
 #context-card > button i { margin-right: 8px; }
-.code-preview { color: #d4d3e1; margin-left: auto; }
-.code-preview:hover { background: #ffffff20; }
+.code-preview { margin-left: auto; }
 #preview { display: flex; flex-direction: column; width: min(44vw, 860px); border-left: 1px solid var(--line); background: var(--card); z-index: 65; }
 #preview header { padding: 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
 #preview a { text-decoration: none; }

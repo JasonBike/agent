@@ -40,7 +40,7 @@ const vendorFiles = {
     'markdown-it/dist/browser/markdown-it.umd.min.js',
     'text/javascript; charset=utf-8',
   ],
-  '/vendor/github-dark.min.css': ['highlight.js/styles/github-dark.min.css', 'text/css; charset=utf-8'],
+  '/vendor/github.min.css': ['highlight.js/styles/github.min.css', 'text/css; charset=utf-8'],
 };
 
 async function serveAsset(url, response) {

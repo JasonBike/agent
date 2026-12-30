@@ -23,14 +23,16 @@
 .answer img { max-width: 100%; border-radius: 10px; }
 .answer .katex-display { max-width: 100%; overflow: auto; padding: 5px 0; }
 .answer .katex { font-size: 1.05em; }
-.code-card { margin: 15px 0 18px; border-radius: 14px; overflow: hidden; background: #151626; }
-.code-card-head { display: flex; align-items: center; justify-content: space-between; background: #222336; color: #d4d3e1; padding: 5px 9px 5px 17px; }
-.code-copy { color: inherit; }
-.code-copy:hover { background: #ffffff16; }
+.code-card { margin: 15px 0 18px; border: 1px solid #dce2e9; border-radius: 14px; overflow: hidden; background: #fff; color-scheme: light; }
+.code-card-head { display: flex; align-items: center; justify-content: space-between; background: #fff; color: #526174; border-bottom: 1px solid #e8ecf1; padding: 5px 9px 5px 17px; }
+.code-card-head :is(.code-copy, .code-preview) { color: inherit; }
+.code-card-head :is(.code-copy, .code-preview):hover { background: #edf2f7; color: #1e344d; }
 .code-language { font: 12px ui-monospace, Menlo, monospace; }
-.code-card pre { margin: 0; max-height: 540px; overflow: auto; padding: 17px; color: #e9e9f0; font: 13px/1.75 ui-monospace, Menlo, monospace; tab-size: 2; }
+.code-card pre { margin: 0; max-height: 540px; overflow: auto; padding: 17px; color: #24292e; font: 13px/1.75 ui-monospace, Menlo, monospace; tab-size: 2; }
 .code-card pre code { font: inherit; white-space: pre; }
 .code-card pre code.hljs { padding: 0; background: transparent; overflow: visible; }
+.code-card :is(.hljs-built_in, .hljs-symbol) { color: #953800; }
+.code-card :is(.hljs-keyword, .hljs-type) { color: #b42338; }
 
 .answer > .stream-piece { display: contents; }
 .answer > .stream-piece:first-child > :first-child { margin-top: 0; }
